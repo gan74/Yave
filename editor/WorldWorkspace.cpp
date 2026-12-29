@@ -162,15 +162,16 @@ void WorldWorkspace::save_world_deferred() {
 
     core::DebugTimer _("Save world");
 
-    auto file = io2::File::create(app_settings().editor.world_file);
-    if(!file) {
-        log_msg("Unable to open world file", Log::Error);
+    io2::Buffer buffer;
+    serde3::WritableArchive arc(buffer);
+    if(auto r = _world->save_state(arc); !r) {
+        log_msg(fmt("Unable to save world: {}", serde3::error_msg(r.error())), Log::Error);
         return;
     }
 
-    serde3::WritableArchive arc(file.unwrap());
-    if(auto r = _world->save_state(arc); !r) {
-        log_msg(fmt("Unable to save world: {}", serde3::error_msg(r.error())), Log::Error);
+    buffer.reset();
+    if(!io2::File::copy_atomic(buffer, app_settings().editor.world_file)) {
+        log_msg("Unable to write world file", Log::Error);
         return;
     }
 

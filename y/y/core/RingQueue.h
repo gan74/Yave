@@ -143,6 +143,8 @@ class RingQueue : NonCopyable {
             make_empty();
             if(_data) {
                 std::allocator<data_type>().deallocate(_data, capacity());
+                _data = nullptr;
+                _capacity = 0;
             }
         }
 

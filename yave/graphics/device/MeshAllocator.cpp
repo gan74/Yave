@@ -131,9 +131,9 @@ MeshDrawData MeshAllocator::alloc_mesh(const MeshVertexStreams& streams, core::S
 
         const u64 item_size = sizeof(shader::StaticMeshData);
         recorder.unbarriered_copy(staging, SubBuffer<BufferUsage::TransferDstBit>(_mesh_datas, item_size, item_size * index));
-    }
 
-    recorder.submit_async();
+        recorder.submit_async();
+    }
 
     return mesh_data;
 }

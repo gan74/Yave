@@ -225,6 +225,9 @@ bool JobSystem::process_one(std::unique_lock<std::mutex>& lock, bool run_next) {
             }
 
             wake(scheduled);
+            if(!_run && !_waiting) {
+                _condition.notify_all();
+            }
 
             lock.unlock();
         }
