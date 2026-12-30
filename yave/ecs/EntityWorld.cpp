@@ -353,24 +353,42 @@ bool EntityWorld::has_component(EntityId id, ComponentTypeIndex type) const {
     return _matrix.type_exists(type) && _matrix.has_component(id, type);
 }
 
-bool EntityWorld::is_component_required(EntityId id, ComponentTypeIndex type) const {
+const ComponentContainerBase* EntityWorld::find_dependent(EntityId id, ComponentTypeIndex type) const {
     if(const auto* container = find_container(type)) {
-        return container->is_component_required(id);
+        return container->find_dependent(id);
     }
-    return false;
+    return nullptr;
+}
+
+bool EntityWorld::is_component_required(EntityId id, ComponentTypeIndex type) const {
+    return find_dependent(id, type) != nullptr;
+}
+
+const void* EntityWorld::component(EntityId id, ComponentTypeIndex type) const {
+    if(const auto* container = find_container(type)) {
+        return container->component(id);
+    }
+    return nullptr;
+}
+
+void* EntityWorld::component_mut(EntityId id, ComponentTypeIndex type) {
+    if(auto* container = find_container(type)) {
+        return container->component_mut(id);
+    }
+    return nullptr;
+}
+
+void EntityWorld::get_or_add_component(EntityId id, ComponentTypeIndex type) {
+    check_exists(id);
+    if(auto* container = find_container(type)) {
+        container->add_if_not_exist(id);
+    }
 }
 
 void EntityWorld::remove_component(EntityId id, ComponentTypeIndex type) {
     if(auto* container = find_container(type)) {
         container->remove_later(id);
     }
-}
-
-bool EntityWorld::is_removal_pending(EntityId id, ComponentTypeIndex type) const {
-    if(const auto* container = find_container(type)) {
-        return container->pending_deletions().contains(id);
-    }
-    return false;
 }
 
 const ComponentContainerBase* EntityWorld::find_container(ComponentTypeIndex type_id) const {
@@ -429,7 +447,7 @@ void EntityWorld::register_containers() {
                 ComponentContainerBase* req_container = find_container(required_types[i]);
                 y_debug_assert(req_container);
                 container->_required[i] = req_container;
-                req_container->_required_by << container->type_id();
+                req_container->_required_by << container.get();
             }
         }
     }

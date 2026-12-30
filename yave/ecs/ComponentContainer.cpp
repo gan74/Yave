@@ -50,13 +50,13 @@ void ComponentContainerBase::add_required_components(EntityId id) const {
     }
 }
 
-bool ComponentContainerBase::is_component_required(EntityId id) const {
-    for(const ComponentTypeIndex req : _required_by) {
-        if(_matrix->has_component(id, req)) {
-            return true;
+const ComponentContainerBase* ComponentContainerBase::find_dependent(EntityId id) const {
+    for(const ComponentContainerBase* req : _required_by) {
+        if(_matrix->has_component(id, req->type_id()) && (!req->_to_delete.contains(id) || req->find_dependent(id))) {
+            return req;
         }
     }
-    return false;
+    return nullptr;
 }
 
 usize ComponentContainerBase::requirements_chain_depth() const {

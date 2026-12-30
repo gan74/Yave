@@ -89,6 +89,18 @@ y_test_func("Quaternion axis angle") {
     }
 }
 
+y_test_func("Quaternion products stay normalized") {
+    y_test_assert(Quaternion<>().angle() == 0.0f);
+
+    const auto step = Quaternion<>::from_axis_angle(Vec3(1.0f, 0.3f, 0.2f).normalized(), 0.01f);
+    Quaternion<> quat;
+    for(int i = 0; i != 100000; ++i) {
+        quat *= step;
+        y_test_assert(std::abs(quat.as_vec().length() - 1.0f) < 0.0001f);
+        y_test_assert(quat.angle() >= 0.0f);
+    }
+}
+
 y_test_func("Quaternion euler") {
     const int step = 7;
     for(int p = -180; p < 180; p += step) {

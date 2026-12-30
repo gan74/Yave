@@ -49,10 +49,7 @@ template<typename T>
 void ComponentContainer<T>::bind_script(ScriptComponentApi& api) const {
     unused(api);
     if constexpr(Scriptable<T>) {
-        ScriptBinder<T> binder(api, {
-            [](const EntityWorld& world, EntityId id) { return world.component<T>(id); },
-            [](EntityWorld& world, EntityId id) { return world.component_mut<T>(id); }
-        });
+        ScriptBinder<T> binder(api);
         T::bind_script(binder);
     }
 }
@@ -106,15 +103,6 @@ void ComponentBox<T>::add_or_replace(EntityWorld& world, EntityId id) const {
 }
 
 
-}
-
-
-template<typename S>
-S& ScriptContext::system() const {
-    if(S* sys = world.template find_system<S>()) {
-        return *sys;
-    }
-    throw ScriptBindingError(fmt("{} is not available", clean_type_name<S>()));
 }
 
 }

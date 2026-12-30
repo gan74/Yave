@@ -24,8 +24,6 @@ SOFTWARE.
 
 #include "ScriptBinder.h"
 
-#include <yave/ecs/ComponentRuntimeInfo.h>
-
 struct lua_State;
 
 namespace yave {
@@ -34,21 +32,21 @@ class ScriptBindings : NonMovable {
     public:
         struct ComponentType {
             core::String name;
-            ecs::ComponentRuntimeInfo info;
+            ecs::ComponentTypeIndex type;
             ScriptComponentApi api;
         };
 
-        explicit ScriptBindings(ecs::EntityWorld* world);
+        explicit ScriptBindings(ecs::EntityWorld& world);
 
         void register_globals(lua_State* state);
 
         static void push_value(lua_State* state, const ScriptValue& value);
+        static std::string_view to_string_view(lua_State* state, int index);
 
         ecs::EntityWorld& world() const;
-        const ComponentType& component_type(u32 index) const;
 
     private:
-        ecs::EntityWorld* _world = nullptr;
+        ecs::EntityWorld& _world;
         core::Vector<ComponentType> _types;
 };
 

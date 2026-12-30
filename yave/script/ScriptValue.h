@@ -49,7 +49,7 @@ class ScriptValue {
     using Storage = std::variant<std::monostate, bool, double, core::String, math::Vec3, math::Quaternion<>, ecs::EntityId>;
 
     template<typename T>
-    static constexpr bool is_number = std::is_arithmetic_v<T> && !std::is_same_v<T, bool>;
+    static constexpr bool is_number = std::is_arithmetic_v<T> && !std::is_same_v<T, bool> && (std::is_floating_point_v<T> || sizeof(T) <= sizeof(u32));
 
     template<typename T>
     static constexpr bool is_string = std::is_convertible_v<const T&, std::string_view>;
@@ -65,7 +65,6 @@ class ScriptValue {
             if constexpr(is_direct<T>) {
                 _value.template emplace<T>(value);
             } else if constexpr(is_number<T>) {
-                static_assert(std::is_floating_point_v<T> || sizeof(T) <= sizeof(u32), "Integer type can not be represented exactly");
                 _value.template emplace<double>(double(value));
             } else {
                 _value.template emplace<core::String>(std::string_view(value));
@@ -100,7 +99,6 @@ class ScriptValue {
                 const double value = get<double>();
                 constexpr double min = double(std::numeric_limits<T>::min());
                 constexpr double max = double(std::numeric_limits<T>::max());
-                static_assert(sizeof(T) <= sizeof(u32), "Integer type can not be represented exactly");
                 if(!(value >= min && value <= max) || std::floor(value) != value) {
                     throw ScriptBindingError(fmt("expected an integer between {} and {}, got {}", min, max, value));
                 }

@@ -121,9 +121,14 @@ class EntityWorld : NonMovable {
 
         bool has_component(EntityId id, ComponentTypeIndex type) const;
 
+        const ComponentContainerBase* find_dependent(EntityId id, ComponentTypeIndex type) const;
         bool is_component_required(EntityId id, ComponentTypeIndex type) const;
+
+        const void* component(EntityId id, ComponentTypeIndex type) const;
+        void* component_mut(EntityId id, ComponentTypeIndex type);
+
+        void get_or_add_component(EntityId id, ComponentTypeIndex type);
         void remove_component(EntityId id, ComponentTypeIndex type);
-        bool is_removal_pending(EntityId id, ComponentTypeIndex type) const;
 
 
 

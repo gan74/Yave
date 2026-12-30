@@ -71,10 +71,7 @@ class Quaternion {
         }
 
         inline constexpr T angle() const {
-            y_debug_assert(std::abs(w()) <= T(1.0f));
-            const T angle = std::acos(w()) * T(2.0f);
-            y_debug_assert(!std::isnan(angle));
-            return angle;
+            return std::atan2(_quat.template to<3>().length(), w()) * T(2.0f);
         }
 
         inline constexpr Vec<3, T> axis() const {
@@ -105,10 +102,11 @@ class Quaternion {
         }
 
         inline constexpr Quaternion& operator*=(const Quaternion& q) {
-            _quat = {w() * q.x() + x() * q.w() + y() * q.z() - z() * q.y(),
+            _quat = Vec<4, T>(
+                     w() * q.x() + x() * q.w() + y() * q.z() - z() * q.y(),
                      w() * q.y() + y() * q.w() + z() * q.x() - x() * q.z(),
                      w() * q.z() + z() * q.w() + x() * q.y() - y() * q.x(),
-                     w() * q.w() - x() * q.x() - y() * q.y() - z() * q.z()};
+                     w() * q.w() - x() * q.x() - y() * q.y() - z() * q.z()).normalized();
             return *this;
         }
 

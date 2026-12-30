@@ -30,8 +30,6 @@ SOFTWARE.
 #include <lua.h>
 #include <lualib.h>
 
-#include <algorithm>
-
 namespace yave {
 
 enum ScriptUserdataTag : int {
@@ -43,12 +41,9 @@ enum ScriptUserdataTag : int {
 
 struct ScriptComponentHandle {
     ecs::EntityId entity;
-    u32 type = 0;
-};
+    const ScriptBindings::ComponentType* type = nullptr;
 
-struct ScriptComponentRef {
-    const ScriptBindings::ComponentType& type;
-    ScriptContext context;
+    bool operator==(const ScriptComponentHandle&) const = default;
 };
 
 
@@ -59,32 +54,31 @@ static void push_script_userdata(lua_State* state, int tag, const T& value) {
 }
 
 template<typename T>
-static const T& check_script_userdata(lua_State* state, int index, int tag, std::string_view name) {
-    if(const void* data = lua_touserdatatagged(state, index, tag)) {
-        return *static_cast<const T*>(data);
-    }
-    throw ScriptBindingError(fmt("expected {}, got {}", name, std::string_view(luaL_typename(state, index))));
+static const T& check_script_userdata(lua_State* state, int index, int tag) {
+    return *static_cast<const T*>(luaL_checkudatatagged(state, index, tag));
 }
 
 static ecs::EntityId check_script_entity(lua_State* state, int index) {
-    return check_script_userdata<ecs::EntityId>(state, index, EntityTag, "Entity");
+    return check_script_userdata<ecs::EntityId>(state, index, EntityTag);
 }
 
 static const ScriptComponentHandle& check_script_component(lua_State* state, int index) {
-    return check_script_userdata<ScriptComponentHandle>(state, index, ComponentTag, "component");
+    return check_script_userdata<ScriptComponentHandle>(state, index, ComponentTag);
+}
+
+static const ScriptBindings::ComponentType& check_script_component_type(lua_State* state, int index) {
+    return *check_script_userdata<const ScriptBindings::ComponentType*>(state, index, ComponentTypeTag);
 }
 
 static const math::Quaternion<>& check_script_quaternion(lua_State* state, int index) {
-    return check_script_userdata<math::Quaternion<>>(state, index, QuaternionTag, "Quaternion");
+    return check_script_userdata<math::Quaternion<>>(state, index, QuaternionTag);
 }
 
 static std::string_view check_script_name(lua_State* state, int index) {
     if(lua_type(state, index) != LUA_TSTRING) {
         throw ScriptBindingError(fmt("expected a name, got {}", std::string_view(luaL_typename(state, index))));
     }
-    usize len = 0;
-    const char* str = lua_tolstring(state, index, &len);
-    return std::string_view(str, len);
+    return ScriptBindings::to_string_view(state, index);
 }
 
 static ScriptValue to_script_value(lua_State* state, int index) {
@@ -138,6 +132,12 @@ static int script_function(lua_State* state) {
     luaL_error(state, "%s", error.data());
 }
 
+template<auto Check>
+static int script_eq(lua_State* state) {
+    lua_pushboolean(state, Check(state, 1) == Check(state, 2));
+    return 1;
+}
+
 template<typename F>
 static auto with_script_error_prefix(std::string_view type, std::string_view member, F&& func) {
     try {
@@ -148,75 +148,32 @@ static auto with_script_error_prefix(std::string_view type, std::string_view mem
 }
 
 
-static ScriptComponentRef check_script_component_ref(lua_State* state) {
-    const ScriptBindings& bindings = script_bindings(state);
-    const ScriptComponentHandle handle = check_script_component(state, 1);
-    return {bindings.component_type(handle.type), {bindings.world(), handle.entity}};
+static ScriptContext script_context(lua_State* state, const ScriptComponentHandle& handle) {
+    return {script_bindings(state).world(), handle.entity, handle.type->type};
 }
 
-static const ScriptComponentApi::Property& find_writable_property(const ScriptBindings::ComponentType& type, std::string_view name) {
-    const ScriptComponentApi::Property* property = type.api.find_property(name);
-    if(!property) {
-        throw ScriptBindingError(fmt("{} has no property \"{}\"", type.name, name));
+static void set_script_property(lua_State* state, const ScriptComponentHandle& handle, std::string_view name, int value_index) {
+    const core::String& type_name = handle.type->name;
+    const ScriptComponentApi::Member* member = handle.type->api.find(name);
+    if(!member) {
+        throw ScriptBindingError(fmt("{} has no property \"{}\"", type_name, name));
     }
-    if(!property->set) {
-        throw ScriptBindingError(fmt("{}.{} is read-only", type.name, name));
+    if(!member->set) {
+        throw ScriptBindingError(fmt("{}.{} is read-only", type_name, name));
     }
-    return *property;
-}
-
-static void add_script_component(lua_State* state, ecs::EntityWorld& world, ecs::EntityId id, const ScriptBindings::ComponentType& type) {
-    core::Vector<std::pair<const ScriptComponentApi::Property*, ScriptValue>> values;
-
-    if(!lua_isnoneornil(state, 3)) {
-        if(!lua_istable(state, 3)) {
-            throw ScriptBindingError(fmt("expected a table of properties, got {}", std::string_view(luaL_typename(state, 3))));
-        }
-
-        lua_pushnil(state);
-        while(lua_next(state, 3)) {
-            const std::string_view name = check_script_name(state, -2);
-            const ScriptComponentApi::Property& property = find_writable_property(type, name);
-            values.emplace_back(&property, with_script_error_prefix(type.name, name, [&] { return to_script_value(state, -1); }));
-            lua_pop(state, 1);
-        }
-    }
-
-    if(!world.has_component(id, type.info.type_id) || world.is_removal_pending(id, type.info.type_id)) {
-        type.info.add_or_replace_component(world, id);
-    }
-
-    const ScriptContext context = {world, id};
-    for(const auto& [property, value] : values) {
-        with_script_error_prefix(type.name, property->name, [&] { property->set(context, value); });
-    }
-}
-
-static void remove_script_component(ecs::EntityWorld& world, ecs::EntityId id, const ScriptBindings::ComponentType& type) {
-    if(world.is_component_required(id, type.info.type_id)) {
-        for(const ecs::ComponentContainerBase* container : world.component_containers()) {
-            const ecs::ComponentRuntimeInfo info = container->runtime_info();
-            const bool requires_type = std::find(info.required.begin(), info.required.end(), type.info.type_id) != info.required.end();
-            if(requires_type && world.has_component(id, info.type_id) && !world.is_removal_pending(id, info.type_id)) {
-                throw ScriptBindingError(fmt("{} can not be removed: it is required by {}", type.name, info.clean_component_name()));
-            }
-        }
-    }
-    world.remove_component(id, type.info.type_id);
+    with_script_error_prefix(type_name, name, [&] { member->set(script_context(state, handle), to_script_value(state, value_index)); });
 }
 
 static int script_entity_namecall(lua_State* state) {
-    const ScriptBindings& bindings = script_bindings(state);
+    ecs::EntityWorld& world = script_bindings(state).world();
     const ecs::EntityId id = check_script_entity(state, 1);
     const std::string_view method = lua_namecallatom(state, nullptr);
 
-    ecs::EntityWorld& world = bindings.world();
-
-    const auto check_type_index = [&] {
+    const auto check_handle = [&] {
         if(!world.exists(id)) {
             throw ScriptBindingError("entity no longer exists");
         }
-        return check_script_userdata<u32>(state, 2, ComponentTypeTag, "component type");
+        return ScriptComponentHandle{id, &check_script_component_type(state, 2)};
     };
 
     if(method == "exists") {
@@ -225,15 +182,14 @@ static int script_entity_namecall(lua_State* state) {
     }
 
     if(method == "has") {
-        const ScriptBindings::ComponentType& type = bindings.component_type(check_type_index());
-        lua_pushboolean(state, world.has_component(id, type.info.type_id));
+        lua_pushboolean(state, world.has_component(id, check_handle().type->type));
         return 1;
     }
 
     if(method == "get") {
-        const u32 type_index = check_type_index();
-        if(world.has_component(id, bindings.component_type(type_index).info.type_id)) {
-            push_script_userdata(state, ComponentTag, ScriptComponentHandle{id, type_index});
+        const ScriptComponentHandle handle = check_handle();
+        if(world.has_component(id, handle.type->type)) {
+            push_script_userdata(state, ComponentTag, handle);
         } else {
             lua_pushnil(state);
         }
@@ -241,27 +197,33 @@ static int script_entity_namecall(lua_State* state) {
     }
 
     if(method == "add") {
-        const u32 type_index = check_type_index();
-        add_script_component(state, world, id, bindings.component_type(type_index));
-        push_script_userdata(state, ComponentTag, ScriptComponentHandle{id, type_index});
+        const ScriptComponentHandle handle = check_handle();
+        world.get_or_add_component(id, handle.type->type);
+        if(!lua_isnoneornil(state, 3)) {
+            luaL_checktype(state, 3, LUA_TTABLE);
+            lua_pushnil(state);
+            while(lua_next(state, 3)) {
+                set_script_property(state, handle, check_script_name(state, -2), -1);
+                lua_pop(state, 1);
+            }
+        }
+        push_script_userdata(state, ComponentTag, handle);
         return 1;
     }
 
     if(method == "remove") {
-        remove_script_component(world, id, bindings.component_type(check_type_index()));
+        const ScriptComponentHandle handle = check_handle();
+        if(const ecs::ComponentContainerBase* dependent = world.find_dependent(id, handle.type->type)) {
+            throw ScriptBindingError(fmt("{} can not be removed: it is required by {}", handle.type->name, dependent->runtime_info().clean_component_name()));
+        }
+        world.remove_component(id, handle.type->type);
         return 0;
     }
 
     throw ScriptBindingError(fmt("Entity has no method \"{}\"", method));
 }
-
 static int script_entity_index(lua_State* state) {
     throw ScriptBindingError(fmt("Entity has no property \"{}\"", check_script_name(state, 2)));
-}
-
-static int script_entity_eq(lua_State* state) {
-    lua_pushboolean(state, check_script_entity(state, 1) == check_script_entity(state, 2));
-    return 1;
 }
 
 static int script_entity_tostring(lua_State* state) {
@@ -272,67 +234,56 @@ static int script_entity_tostring(lua_State* state) {
 
 
 static int script_component_index(lua_State* state) {
-    const auto [type, context] = check_script_component_ref(state);
+    const ScriptComponentHandle& handle = check_script_component(state, 1);
     const std::string_view name = check_script_name(state, 2);
+    const core::String& type_name = handle.type->name;
 
-    if(const ScriptComponentApi::Property* property = type.api.find_property(name)) {
-        const ScriptValue value = with_script_error_prefix(type.name, name, [&] { return property->get(context); });
-        ScriptBindings::push_value(state, value);
-        return 1;
+    const ScriptComponentApi::Member* member = handle.type->api.find(name);
+    if(!member) {
+        throw ScriptBindingError(fmt("{} has no property \"{}\"", type_name, name));
     }
-    if(type.api.find_method(name)) {
-        throw ScriptBindingError(fmt("{}.{} is a method, use ':' to call it", type.name, name));
+    if(!member->get) {
+        throw ScriptBindingError(fmt("{}.{} is a method, use ':' to call it", type_name, name));
     }
-    throw ScriptBindingError(fmt("{} has no property \"{}\"", type.name, name));
+
+    ScriptBindings::push_value(state, with_script_error_prefix(type_name, name, [&] { return member->get(script_context(state, handle), {}); }));
+    return 1;
 }
 
 static int script_component_newindex(lua_State* state) {
-    const auto [type, context] = check_script_component_ref(state);
-    const std::string_view name = check_script_name(state, 2);
-
-    const ScriptComponentApi::Property& property = find_writable_property(type, name);
-    with_script_error_prefix(type.name, name, [&] { property.set(context, to_script_value(state, 3)); });
+    set_script_property(state, check_script_component(state, 1), check_script_name(state, 2), 3);
     return 0;
 }
 
 static int script_component_namecall(lua_State* state) {
-    const auto [type, context] = check_script_component_ref(state);
+    const ScriptComponentHandle& handle = check_script_component(state, 1);
     const std::string_view name = lua_namecallatom(state, nullptr);
+    const core::String& type_name = handle.type->name;
 
-    const ScriptComponentApi::Method* method = type.api.find_method(name);
-    if(!method) {
-        throw ScriptBindingError(fmt("{} has no method \"{}\"", type.name, name));
+    const ScriptComponentApi::Member* member = handle.type->api.find(name);
+    if(!member || !member->call) {
+        throw ScriptBindingError(fmt("{} has no method \"{}\"", type_name, name));
     }
 
-    const ScriptValue result = with_script_error_prefix(type.name, name, [&] {
+    ScriptBindings::push_value(state, with_script_error_prefix(type_name, name, [&] {
         core::SmallVector<ScriptValue, 8> args;
         for(int i = 2; i <= lua_gettop(state); ++i) {
             args.emplace_back(to_script_value(state, i));
         }
-        return method->call(context, args);
-    });
-    ScriptBindings::push_value(state, result);
-    return 1;
-}
-
-static int script_component_eq(lua_State* state) {
-    const ScriptComponentHandle a = check_script_component(state, 1);
-    const ScriptComponentHandle b = check_script_component(state, 2);
-    lua_pushboolean(state, a.entity == b.entity && a.type == b.type);
+        return member->call(script_context(state, handle), args);
+    }));
     return 1;
 }
 
 static int script_component_tostring(lua_State* state) {
-    ScriptBindings::push_value(state, check_script_component_ref(state).type.name);
+    ScriptBindings::push_value(state, check_script_component(state, 1).type->name);
     return 1;
 }
 
 static int script_component_type_tostring(lua_State* state) {
-    const u32 type_index = check_script_userdata<u32>(state, 1, ComponentTypeTag, "component type");
-    ScriptBindings::push_value(state, script_bindings(state).component_type(type_index).name);
+    ScriptBindings::push_value(state, check_script_component_type(state, 1).name);
     return 1;
 }
-
 
 static int script_quaternion_from_axis_angle(lua_State* state) {
     const math::Vec3 axis = to_script_value(state, 1).to<math::Vec3>();
@@ -350,7 +301,7 @@ static int script_quaternion_index(lua_State* state) {
     if(name == "axis") {
         ScriptBindings::push_value(state, quat.axis());
     } else if(name == "angle") {
-        lua_pushnumber(state, 2.0 * std::acos(std::clamp(double(quat.w()), -1.0, 1.0)));
+        lua_pushnumber(state, quat.angle());
     } else {
         throw ScriptBindingError(fmt("Quaternion has no property \"{}\"", name));
     }
@@ -362,14 +313,8 @@ static int script_quaternion_mul(lua_State* state) {
     if(lua_isvector(state, 2)) {
         ScriptBindings::push_value(state, a(to_script_value(state, 2).to<math::Vec3>()));
     } else {
-        const math::Quaternion<> product = a * check_script_quaternion(state, 2);
-        ScriptBindings::push_value(state, math::Quaternion<>(product.as_vec()));
+        ScriptBindings::push_value(state, a * check_script_quaternion(state, 2));
     }
-    return 1;
-}
-
-static int script_quaternion_eq(lua_State* state) {
-    lua_pushboolean(state, check_script_quaternion(state, 1) == check_script_quaternion(state, 2));
     return 1;
 }
 
@@ -401,12 +346,8 @@ static void register_script_metatable(lua_State* state, ScriptBindings* bindings
 
 
 
-ScriptBindings::ScriptBindings(ecs::EntityWorld* world) : _world(world) {
-    if(!_world) {
-        return;
-    }
-
-    for(const ecs::ComponentContainerBase* container : _world->component_containers()) {
+ScriptBindings::ScriptBindings(ecs::EntityWorld& world) : _world(world) {
+    for(const ecs::ComponentContainerBase* container : _world.component_containers()) {
         const ecs::ComponentRuntimeInfo info = container->runtime_info();
 
         static constexpr std::string_view suffix = "Component";
@@ -415,7 +356,7 @@ ScriptBindings::ScriptBindings(ecs::EntityWorld* world) : _world(world) {
             name.remove_suffix(suffix.size());
         }
 
-        ComponentType& type = _types.emplace_back(ComponentType{name, info, {}});
+        ComponentType& type = _types.emplace_back(ComponentType{name, info.type_id, {}});
         container->bind_script(type.api);
     }
 }
@@ -424,7 +365,7 @@ void ScriptBindings::register_globals(lua_State* state) {
     register_script_metatable(state, this, EntityTag, "Entity", std::array{
         luaL_Reg{"__namecall", script_function<script_entity_namecall>},
         luaL_Reg{"__index", script_function<script_entity_index>},
-        luaL_Reg{"__eq", script_function<script_entity_eq>},
+        luaL_Reg{"__eq", script_function<script_eq<check_script_entity>>},
         luaL_Reg{"__tostring", script_function<script_entity_tostring>},
     });
 
@@ -432,7 +373,7 @@ void ScriptBindings::register_globals(lua_State* state) {
         luaL_Reg{"__namecall", script_function<script_component_namecall>},
         luaL_Reg{"__index", script_function<script_component_index>},
         luaL_Reg{"__newindex", script_function<script_component_newindex>},
-        luaL_Reg{"__eq", script_function<script_component_eq>},
+        luaL_Reg{"__eq", script_function<script_eq<check_script_component>>},
         luaL_Reg{"__tostring", script_function<script_component_tostring>},
     });
 
@@ -443,7 +384,7 @@ void ScriptBindings::register_globals(lua_State* state) {
     register_script_metatable(state, this, QuaternionTag, "Quaternion", std::array{
         luaL_Reg{"__index", script_function<script_quaternion_index>},
         luaL_Reg{"__mul", script_function<script_quaternion_mul>},
-        luaL_Reg{"__eq", script_function<script_quaternion_eq>},
+        luaL_Reg{"__eq", script_function<script_eq<check_script_quaternion>>},
         luaL_Reg{"__tostring", script_function<script_quaternion_tostring>},
     });
 
@@ -452,8 +393,8 @@ void ScriptBindings::register_globals(lua_State* state) {
     lua_setfield(state, -2, "from_axis_angle");
     lua_setglobal(state, "quat");
 
-    for(usize i = 0; i != _types.size(); ++i) {
-        const core::String& name = _types[i].name;
+    for(const ComponentType& type : _types) {
+        const core::String& name = type.name;
 
         const bool exists = lua_getglobal(state, name.data()) != LUA_TNIL;
         lua_pop(state, 1);
@@ -462,46 +403,53 @@ void ScriptBindings::register_globals(lua_State* state) {
             continue;
         }
 
-        push_script_userdata(state, ComponentTypeTag, u32(i));
+        push_script_userdata(state, ComponentTypeTag, &type);
         lua_setglobal(state, name.data());
     }
 }
 
 void ScriptBindings::push_value(lua_State* state, const ScriptValue& value) {
-    value.visit([state](const auto& v) {
-        using type = std::remove_cvref_t<decltype(v)>;
-        if constexpr(std::is_same_v<type, std::monostate>) {
-            lua_pushnil(state);
-        } else if constexpr(std::is_same_v<type, bool>) {
-            lua_pushboolean(state, v);
-        } else if constexpr(std::is_same_v<type, double>) {
-            lua_pushnumber(state, v);
-        } else if constexpr(std::is_same_v<type, core::String>) {
-            lua_pushlstring(state, v.data(), v.size());
-        } else if constexpr(std::is_same_v<type, math::Vec3>) {
-            lua_pushvector(state, v.x(), v.y(), v.z());
-        } else if constexpr(std::is_same_v<type, math::Quaternion<>>) {
-            push_script_userdata(state, QuaternionTag, v);
-        } else {
-            static_assert(std::is_same_v<type, ecs::EntityId>);
+    value.visit(Overloaded{
+        [&](std::monostate) { lua_pushnil(state); },
+        [&](bool v) { lua_pushboolean(state, v); },
+        [&](double v) { lua_pushnumber(state, v); },
+        [&](const core::String& v) { lua_pushlstring(state, v.data(), v.size()); },
+        [&](const math::Vec3& v) { lua_pushvector(state, v.x(), v.y(), v.z()); },
+        [&](const math::Quaternion<>& v) { push_script_userdata(state, QuaternionTag, v); },
+        [&](ecs::EntityId v) {
             if(v.is_valid()) {
                 push_script_userdata(state, EntityTag, v);
             } else {
                 lua_pushnil(state);
             }
-        }
+        },
     });
 }
 
-ecs::EntityWorld& ScriptBindings::world() const {
-    if(!_world) {
-        throw ScriptBindingError("script has no world");
-    }
-    return *_world;
+std::string_view ScriptBindings::to_string_view(lua_State* state, int index) {
+    usize len = 0;
+    const char* str = lua_tolstring(state, index, &len);
+    return str ? std::string_view(str, len) : std::string_view();
 }
 
-const ScriptBindings::ComponentType& ScriptBindings::component_type(u32 index) const {
-    return _types[index];
+ecs::EntityWorld& ScriptBindings::world() const {
+    return _world;
+}
+
+
+
+const void* ScriptContext::component() const {
+    if(const void* component = std::as_const(world).component(entity, type)) {
+        return component;
+    }
+    throw ScriptBindingError("component no longer exists");
+}
+
+void* ScriptContext::component_mut() const {
+    if(void* component = world.component_mut(entity, type)) {
+        return component;
+    }
+    throw ScriptBindingError("component no longer exists");
 }
 
 }

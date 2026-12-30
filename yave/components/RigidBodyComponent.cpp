@@ -46,7 +46,11 @@ void RigidBodyComponent::bind_script(ScriptBinder<RigidBodyComponent>& binder) {
         }
     );
     binder.method("add_impulse", [](const ScriptContext& context, const RigidBodyComponent&, const math::Vec3& impulse) {
-        context.system<JoltPhysicsSystem>().add_impulse(context.entity, impulse);
+        JoltPhysicsSystem* physics = context.world.find_system<JoltPhysicsSystem>();
+        if(!physics) {
+            throw ScriptBindingError("physics system is not available");
+        }
+        physics->add_impulse(context.entity, impulse);
     });
 }
 

@@ -931,6 +931,33 @@ y_test_func("EntityWorld mutation tracking") {
     y_test_assert(positions->mutated_ids().is_empty());
 }
 
+y_test_func("EntityWorld pending component removal") {
+    EntityWorld world;
+
+    const EntityId id = world.create_entity();
+    world.add_or_replace_component<DeepDependent>(id);
+    y_test_assert(world.is_component_required(id, type_index<Position>()));
+
+    // Dependents that are about to be removed don't count
+    world.remove_component<Dependent>(id);
+    y_test_assert(world.is_component_required(id, type_index<Position>()));
+    world.remove_component<DeepDependent>(id);
+    y_test_assert(!world.is_component_required(id, type_index<Dependent>()));
+    y_test_assert(!world.is_component_required(id, type_index<Position>()));
+
+    world.process_deferred_changes();
+    y_test_assert(!world.has_component<Dependent>(id));
+    y_test_assert(world.has_component<Position>(id));
+
+    // Adding a component that is about to be removed resets it, and keeps it
+    world.component_mut<Position>(id)->x = 12.0f;
+    y_test_assert(world.get_or_add_component<Position>(id)->x == 12.0f);
+    world.remove_component<Position>(id);
+    y_test_assert(world.get_or_add_component<Position>(id)->x == Position().x);
+    world.process_deferred_changes();
+    y_test_assert(world.has_component<Position>(id));
+}
+
 y_test_func("EntityWorld required components") {
     EntityWorld world;
 
@@ -5194,24 +5221,24 @@ core::Result<ScriptInstance, ScriptError> run_script(ScriptVM& vm, std::string_v
     return vm.create_instance(bytecode.unwrap());
 }
 
-bool is_script_error(const core::Result<void, ScriptError>& res, ScriptError::Type type, std::string_view message) {
+template<typename T>
+bool is_script_error(const core::Result<T, ScriptError>& res, std::string_view message, ScriptError::Type type = ScriptError::Type::Runtime) {
     return res.is_error() && res.error().type == type && res.error().message.view().find(message) != std::string_view::npos;
 }
 
 y_test_func("Script compilation errors") {
     y_test_assert(ScriptBytecode::compile("local x = 1", "test").is_ok());
 
-    const auto res = ScriptBytecode::compile("local x = 1\nlocal y = = 2", "broken");
-    y_test_assert(res.is_error());
-    y_test_assert(res.error().type == ScriptError::Type::Compilation);
-    y_test_assert(res.error().message.starts_with("broken:2: "));
+    y_test_assert(is_script_error(ScriptBytecode::compile("local x = 1\nlocal y = = 2", "broken"), "broken:2: ", ScriptError::Type::Compilation));
 
-    ScriptVM vm;
+    EntityWorld world;
+    ScriptVM vm(world);
     y_test_assert(vm.create_instance(ScriptBytecode()).is_error());
 }
 
 y_test_func("Script calls and runtime errors") {
-    ScriptVM vm;
+    EntityWorld world;
+    ScriptVM vm(world);
 
     auto res = run_script(vm, R"(
         total = 0
@@ -5232,16 +5259,16 @@ y_test_func("Script calls and runtime errors") {
     y_test_assert(!script.has_function("missing"));
     y_test_assert(!script.has_function("print"));
     y_test_assert(!script.has_function("not_a_function"));
-    y_test_assert(is_script_error(script.call("missing"), ScriptError::Type::Runtime, "missing"));
+    y_test_assert(is_script_error(script.call("missing"), "missing"));
 
     y_test_assert(script.call("add", 1.0, 2.0).is_ok());
     y_test_assert(script.call("add", 3.0, 4.0).is_ok());
     y_test_assert(script.call("check", 10.0).is_ok());
-    y_test_assert(is_script_error(script.call("check", 11.0), ScriptError::Type::Runtime, "wrong total"));
+    y_test_assert(is_script_error(script.call("check", 11.0), "wrong total"));
 
-    y_test_assert(is_script_error(script.call("fail"), ScriptError::Type::Runtime, "test:6: failure"));
-    y_test_assert(is_script_error(script.call("fail_object"), ScriptError::Type::Runtime, "table"));
-    y_test_assert(is_script_error(script.call("yield"), ScriptError::Type::Runtime, "yield"));
+    y_test_assert(is_script_error(script.call("fail"), "test:6: failure"));
+    y_test_assert(is_script_error(script.call("fail_object"), "table"));
+    y_test_assert(is_script_error(script.call("yield"), "yield"));
 
     // Errors must not break the instance, or leak stack space
     for(usize i = 0; i != 10000; ++i) {
@@ -5250,14 +5277,12 @@ y_test_func("Script calls and runtime errors") {
     y_test_assert(script.call("check", 10.0).is_ok());
 
     // Errors in the body prevent the instance from being created
-    const auto failed = run_script(vm, "local x = nil\nx.y = 1");
-    y_test_assert(failed.is_error());
-    y_test_assert(failed.error().type == ScriptError::Type::Runtime);
-    y_test_assert(failed.error().message.starts_with("test:2: "));
+    y_test_assert(is_script_error(run_script(vm, "local x = nil\nx.y = 1"), "test:2: "));
 }
 
 y_test_func("Script environments are isolated") {
-    ScriptVM vm;
+    EntityWorld world;
+    ScriptVM vm(world);
 
     const auto bytecode = ScriptBytecode::compile(R"(
         assert(value == nil)
@@ -5290,7 +5315,8 @@ y_test_func("Script environments are isolated") {
 }
 
 y_test_func("Script sandbox") {
-    ScriptVM vm;
+    EntityWorld world;
+    ScriptVM vm(world);
 
     for(const std::string_view source : {
             "math.sin = nil",
@@ -5315,7 +5341,8 @@ y_test_func("Script sandbox") {
 }
 
 y_test_func("Script time budget") {
-    ScriptVM vm;
+    EntityWorld world;
+    ScriptVM vm(world);
     vm.set_time_budget(core::Duration::milliseconds(20.0));
 
     for(const std::string_view source : {
@@ -5334,10 +5361,7 @@ y_test_func("Script time budget") {
 
     // Infinite recursion overflows the script stack before running out of time
     vm.set_time_budget(core::Duration::seconds(10.0));
-    const auto overflow = run_script(vm, "local function f() return f() end f()");
-    y_test_assert(overflow.is_error());
-    y_test_assert(overflow.error().type == ScriptError::Type::Runtime);
-    y_test_assert(overflow.error().message.view().find("stack overflow") != std::string_view::npos);
+    y_test_assert(is_script_error(run_script(vm, "local function f() return f() end f()"), "stack overflow"));
     vm.set_time_budget(core::Duration::milliseconds(20.0));
 
     // The budget is per call, and a timeout does not break the instance
@@ -5346,7 +5370,7 @@ y_test_func("Script time budget") {
         function ok() for i = 1, 100 do end end
     )");
     y_test_assert(res.is_ok());
-    y_test_assert(is_script_error(res.unwrap().call("loop"), ScriptError::Type::Timeout, "test:2: "));
+    y_test_assert(is_script_error(res.unwrap().call("loop"), "test:2: ", ScriptError::Type::Timeout));
     y_test_assert(res.unwrap().call("ok").is_ok());
 }
 
@@ -5361,7 +5385,8 @@ y_test_func("Script print") {
         return true;
     }, &logged);
 
-    ScriptVM vm;
+    EntityWorld world;
+    ScriptVM vm(world);
     y_test_assert(run_script(vm, "\nprint('hello', 4, nil, true)").is_ok());
     y_test_assert(logged == "test:2: hello\t4\tnil\ttrue");
 }
@@ -5430,7 +5455,7 @@ y_test_func("Script component errors") {
         {"self:get(Scripted).number = {}", "Scripted.number: unsupported value"},
         {"self:get(Scripted):sum(1)", "Scripted.sum: expected 2 arguments, got 1"},
         {"return self:get(Scripted).sum", "Scripted.sum is a method"},
-        {"self:get('Scripted')", "expected component type, got string"},
+        {"self:get('Scripted')", "ComponentType expected, got string"},
         {"self:add(Scripted, { missing = 1 })", "Scripted has no property \"missing\""},
         {"self:missing()", "Entity has no method \"missing\""},
     }};
@@ -5438,16 +5463,12 @@ y_test_func("Script component errors") {
     for(const auto& [source, message] : errors) {
         auto res = run_script(vm, fmt_to_owned("function f(self) {} end", source));
         y_test_assert(res.is_ok());
-        y_test_assert(is_script_error(res.unwrap().call("f", id), ScriptError::Type::Runtime, message));
+        y_test_assert(is_script_error(res.unwrap().call("f", id), message));
     }
 
     const Scripted* comp = world.component<Scripted>(id);
     y_test_assert(comp->number == 1.0f && comp->integer == 2);
 
-    ScriptVM no_world;
-    auto res = run_script(no_world, "assert(Scripted == nil) function f(self) self:exists() end");
-    y_test_assert(res.is_ok());
-    y_test_assert(is_script_error(res.unwrap().call("f", id), ScriptError::Type::Runtime, "no world"));
 }
 
 y_test_func("Script only writes mutate components") {
@@ -5529,7 +5550,7 @@ y_test_func("Script add and remove components") {
     y_test_assert(script.call("add", id).is_ok());
     y_test_assert(script.call("add_existing", id).is_ok());
 
-    y_test_assert(is_script_error(script.call("remove_required", id), ScriptError::Type::Runtime, "Position can not be removed: it is required by Scripted"));
+    y_test_assert(is_script_error(script.call("remove_required", id), "Position can not be removed: it is required by Scripted"));
     world.process_deferred_changes();
     y_test_assert(world.has_component<Position>(id));
 
@@ -5584,13 +5605,13 @@ y_test_func("Script handles outlive components and entities") {
 
     world.remove_component<Scripted>(id);
     world.process_deferred_changes();
-    y_test_assert(is_script_error(script.call("check", 12.0), ScriptError::Type::Runtime, "component no longer exists"));
+    y_test_assert(is_script_error(script.call("check", 12.0), "component no longer exists"));
     y_test_assert(script.call("check_exists", true).is_ok());
 
     world.remove_entity(id);
     world.process_deferred_changes();
     y_test_assert(script.call("check_exists", false).is_ok());
-    y_test_assert(is_script_error(script.call("has"), ScriptError::Type::Runtime, "entity no longer exists"));
+    y_test_assert(is_script_error(script.call("has"), "entity no longer exists"));
 
     // The index is reused, but the handle must not refer to the new entity
     world.add_or_replace_component<Scripted>(world.create_entity());
@@ -5645,16 +5666,17 @@ y_test_func("Script engine components") {
     y_test_assert(spot->color() == math::Vec3(1.0f, 0.0f, 0.0f) && spot->half_angle() == 0.5f);
 
     y_test_assert(script.call("body", id).is_ok());
-    y_test_assert(is_script_error(script.call("bad_type", id), ScriptError::Type::Runtime, "unknown body type \"Liquid\""));
-    y_test_assert(is_script_error(script.call("impulse", id), ScriptError::Type::Runtime, "JoltPhysicsSystem is not available"));
-    y_test_assert(is_script_error(script.call("null_axis"), ScriptError::Type::Runtime, "axis is null"));
+    y_test_assert(is_script_error(script.call("bad_type", id), "unknown body type \"Liquid\""));
+    y_test_assert(is_script_error(script.call("impulse", id), "physics system is not available"));
+    y_test_assert(is_script_error(script.call("null_axis"), "axis is null"));
 
     world.add_system<JoltPhysicsSystem>();
     y_test_assert(script.call("impulse", id).is_ok());
 }
 
 y_test_func("Script instance moves") {
-    ScriptVM vm;
+    EntityWorld world;
+    ScriptVM vm(world);
 
     ScriptInstance script;
     y_test_assert(script.is_null());

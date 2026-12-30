@@ -51,6 +51,9 @@ class ComponentContainerBase : NonMovable {
         virtual void remove_later(EntityId id) = 0;
         virtual void add_if_not_exist(EntityId id) = 0;
 
+        virtual const void* component(EntityId id) const = 0;
+        virtual void* component_mut(EntityId id) = 0;
+
         virtual ComponentRuntimeInfo runtime_info() const = 0;
         virtual void inspect_component(EntityId id, ComponentInspector* inspector) = 0;
 
@@ -70,7 +73,9 @@ class ComponentContainerBase : NonMovable {
         ComponentContainerBase(ComponentTypeIndex type_id);
 
         void add_required_components(EntityId id) const;
-        bool is_component_required(EntityId id) const;
+
+        // First component that will still require this one after deferred changes are processed
+        const ComponentContainerBase* find_dependent(EntityId id) const;
 
         virtual void register_component_type(System* system) const = 0;
         virtual void post_load() = 0;
@@ -82,7 +87,7 @@ class ComponentContainerBase : NonMovable {
         SparseIdSet _mutated;
         SparseIdSet _to_delete;
         core::FixedArray<ComponentContainerBase*> _required;
-        core::Vector<ComponentTypeIndex> _required_by;
+        core::Vector<const ComponentContainerBase*> _required_by;
 
         ProfiledSharedLock<> _lock;
 
@@ -119,10 +124,8 @@ class ComponentContainer final : public ComponentContainerBase {
         }
 
         T* get_or_add(EntityId id) {
-            if(T* comp = _components.try_get(id)) {
-                return comp;
-            }
-            return add(id);
+            T* comp = _components.try_get(id);
+            return comp && !_to_delete.contains(id) ? comp : add_or_replace(id);
         }
 
         template<typename... Args>
@@ -148,6 +151,14 @@ class ComponentContainer final : public ComponentContainerBase {
 
         void add_if_not_exist(EntityId id) override {
             get_or_add(id);
+        }
+
+        const void* component(EntityId id) const override {
+            return try_get(id);
+        }
+
+        void* component_mut(EntityId id) override {
+            return try_get_mut(id);
         }
 
         ComponentRuntimeInfo runtime_info() const override {
@@ -220,7 +231,7 @@ class ComponentContainer final : public ComponentContainerBase {
             y_profile();
 
             for(const EntityId id : _to_delete) {
-                if(is_component_required(id)) {
+                if(find_dependent(id)) {
                     // log_msg(fmt("{} #{} can't be removed as it is required by other components", runtime_info().clean_component_name(), id.index()), Log::Warning);
                     continue;
                 }

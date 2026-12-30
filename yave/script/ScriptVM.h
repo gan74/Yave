@@ -102,7 +102,6 @@ class ScriptVM : NonMovable {
     public:
         static constexpr core::Duration default_time_budget = core::Duration::milliseconds(250.0);
 
-        ScriptVM();
         explicit ScriptVM(ecs::EntityWorld& world);
         ~ScriptVM();
 
@@ -112,8 +111,6 @@ class ScriptVM : NonMovable {
 
     private:
         friend class ScriptInstance;
-
-        explicit ScriptVM(ecs::EntityWorld* world);
 
         static void interrupt(lua_State* state, int gc);
 

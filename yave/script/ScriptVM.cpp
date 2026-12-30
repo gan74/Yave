@@ -30,16 +30,9 @@ SOFTWARE.
 #include <lualib.h>
 #include <luacode.h>
 
-#include <algorithm>
 #include <cstdlib>
 
 namespace yave {
-
-static std::string_view to_string_view(lua_State* state, int index) {
-    usize len = 0;
-    const char* str = lua_tolstring(state, index, &len);
-    return str ? std::string_view(str, len) : std::string_view();
-}
 
 static bool push_script_function(lua_State* state, std::string_view name) {
     lua_pushlstring(state, name.data(), name.size());
@@ -50,7 +43,7 @@ static int script_print(lua_State* state) {
     const int arg_count = lua_gettop(state);
 
     luaL_where(state, 1);
-    core::String message = to_string_view(state, -1);
+    core::String message = ScriptBindings::to_string_view(state, -1);
     lua_pop(state, 1);
 
     for(int i = 1; i <= arg_count; ++i) {
@@ -58,7 +51,7 @@ static int script_print(lua_State* state) {
         if(i > 1) {
             message.push_back('\t');
         }
-        message += to_string_view(state, -1);
+        message += ScriptBindings::to_string_view(state, -1);
         lua_pop(state, 1);
     }
 
@@ -70,7 +63,7 @@ static core::String pop_script_error(lua_State* state) {
     y_defer(lua_pop(state, 1));
 
     if(lua_isstring(state, -1)) {
-        return to_string_view(state, -1);
+        return ScriptBindings::to_string_view(state, -1);
     }
     return fmt_to_owned("Error object is a {} value", luaL_typename(state, -1));
 }
@@ -80,8 +73,12 @@ static core::String pop_script_error(lua_State* state) {
 core::Result<ScriptBytecode, ScriptError> ScriptBytecode::compile(std::string_view source, std::string_view name) {
     y_profile();
 
+    lua_CompileOptions options = {};
+    options.optimizationLevel = 2;
+    options.debugLevel = 1;
+
     usize size = 0;
-    char* data = luau_compile(source.data(), source.size(), nullptr, &size);
+    char* data = luau_compile(source.data(), source.size(), &options, &size);
     y_defer(std::free(data));
 
     y_always_assert(data && size, "Unable to allocate script bytecode");
@@ -92,8 +89,7 @@ core::Result<ScriptBytecode, ScriptError> ScriptBytecode::compile(std::string_vi
 
     ScriptBytecode bytecode;
     bytecode._name = name;
-    bytecode._data = core::FixedArray<char>(size);
-    std::copy_n(data, size, bytecode._data.data());
+    bytecode._data = core::FixedArray<char>(core::Span<char>(data, size));
     return core::Ok(std::move(bytecode));
 }
 
@@ -145,12 +141,16 @@ bool ScriptInstance::has_function(std::string_view name) const {
 }
 
 core::Result<void, ScriptError> ScriptInstance::call_with_values(std::string_view name, core::Span<ScriptValue> args) {
-    if(!has_function(name)) {
-        return core::Err(ScriptError{ScriptError::Type::Runtime, fmt_to_owned("Function \"{}\" does not exist", name)});
+    if(is_null()) {
+        return core::Err(ScriptError{ScriptError::Type::Runtime, "Script instance is null"});
     }
 
     lua_rawcheckstack(_thread, int(args.size()) + 1);
-    push_script_function(_thread, name);
+    if(!push_script_function(_thread, name)) {
+        lua_pop(_thread, 1);
+        return core::Err(ScriptError{ScriptError::Type::Runtime, fmt_to_owned("Function \"{}\" does not exist", name)});
+    }
+
     for(const ScriptValue& arg : args) {
         ScriptBindings::push_value(_thread, arg);
     }
@@ -159,13 +159,7 @@ core::Result<void, ScriptError> ScriptInstance::call_with_values(std::string_vie
 
 
 
-ScriptVM::ScriptVM() : ScriptVM(static_cast<ecs::EntityWorld*>(nullptr)) {
-}
-
-ScriptVM::ScriptVM(ecs::EntityWorld& world) : ScriptVM(&world) {
-}
-
-ScriptVM::ScriptVM(ecs::EntityWorld* world) : _bindings(std::make_unique<ScriptBindings>(world)) {
+ScriptVM::ScriptVM(ecs::EntityWorld& world) : _bindings(std::make_unique<ScriptBindings>(world)) {
     _state = luaL_newstate();
     y_always_assert(_state, "Unable to create script VM");
 
@@ -228,7 +222,7 @@ void ScriptVM::interrupt(lua_State* state, int gc) {
     ScriptVM* vm = static_cast<ScriptVM*>(lua_callbacks(state)->userdata);
 
     if(!vm->_timed_out) {
-        if(++vm->_interrupt_count % 16 || vm->_timer.elapsed() < vm->_time_budget) {
+        if(++vm->_interrupt_count % 128 || vm->_timer.elapsed() < vm->_time_budget) {
             return;
         }
         vm->_timed_out = true;
