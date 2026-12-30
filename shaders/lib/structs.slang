@@ -8,7 +8,8 @@
 #define SLANG_CTOR(Type) Type
 #define SLANG_CONST const
 #else
-#define SLANG_PTR(type) type*
+// Intel's driver returns null pipelines for pointers to structs in SPIR-V: always go through uint* and load_bda
+#define SLANG_PTR(type) uint*
 #define SLANG_CTOR(Type) __init
 #define SLANG_CONST
 #endif

@@ -45,7 +45,7 @@ float3 cascade_debug_color(uint shadow_map_index, uint4 indices) {
 
 float4 cascade_debug_color(float3 world_pos, uint index, LightClusterInfo cluster_info, StructuredBuffer<ShadowMapInfo> shadow_infos) {
     if(cluster_info.directional_count > index) {
-        const uint4 indices = cluster_info.directional_lights[index].shadow_map_indices;
+        const uint4 indices = load_bda<DirectionalLight>(cluster_info.directional_lights, index).shadow_map_indices;
         const uint shadow_map_index = shadow_cascade_index(shadow_infos, indices, world_pos);
 
         if(shadow_map_index < 0xFFFFFFFF) {
@@ -74,7 +74,7 @@ float3 compute_lighting(SurfaceInfo surface,
 
     // -------------------------------- DIRECTIONALS --------------------------------
     for(uint i = 0; i != cluster_info.directional_count; ++i) {
-        const DirectionalLight light = cluster_info.directional_lights[i];
+        const DirectionalLight light = load_bda<DirectionalLight>(cluster_info.directional_lights, i);
         const float3 light_dir = light.direction; // assume normalized
 
         if(dot(surface.normal, light_dir) <= 0.0) {
@@ -105,7 +105,7 @@ float3 compute_lighting(SurfaceInfo surface,
     const uint point_end = min(max_light_per_tile, tile_point_count);
     for(uint i = point_begin; i < point_end; ++i) {
         const uint index = tile.indices[i];
-        const PointLight light = cluster_info.point_lights[index];
+        const PointLight light = load_bda<PointLight>(cluster_info.point_lights, index);
         const AreaLightInfo area = karis_area_light(surface, light, world_pos, view_dir);
         if(area.is_back_facing(surface.normal)) {
             continue;
@@ -135,7 +135,7 @@ float3 compute_lighting(SurfaceInfo surface,
     const uint spot_end = min(max_light_per_tile, spot_begin + tile_spot_count);
     for(uint i = spot_begin; i < spot_end; ++i) {
         const uint index = tile.indices[i];
-        const SpotLight light = cluster_info.spot_lights[index];
+        const SpotLight light = load_bda<SpotLight>(cluster_info.spot_lights, index);
         const AreaLightInfo area = karis_area_light(surface, light, world_pos, view_dir);
         if(area.is_back_facing(surface.normal)) {
             continue;
