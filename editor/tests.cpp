@@ -32,6 +32,7 @@ SOFTWARE.
 #include <yave/blueprints/blueprint_nodes.h>
 #include <yave/components/TransformableComponent.h>
 #include <yave/scene/SpatialPartition.h>
+#include <yave/script/ScriptVM.h>
 #include <yave/utils/IndexAllocator.h>
 #include <yave/utils/FileSystemModel.h>
 #include <yave/assets/FolderAssetStore.h>
@@ -5157,6 +5158,203 @@ y_test_func("Blueprint randomized graph edits") {
             }
         }
     }
+}
+
+core::Result<ScriptInstance, ScriptError> run_script(ScriptVM& vm, std::string_view source, std::string_view name = "test") {
+    auto bytecode = ScriptBytecode::compile(source, name);
+    y_try(bytecode);
+    return vm.create_instance(bytecode.unwrap());
+}
+
+bool is_script_error(const core::Result<void, ScriptError>& res, ScriptError::Type type, std::string_view message) {
+    return res.is_error() && res.error().type == type && res.error().message.view().find(message) != std::string_view::npos;
+}
+
+y_test_func("Script compilation errors") {
+    y_test_assert(ScriptBytecode::compile("local x = 1", "test").is_ok());
+
+    const auto res = ScriptBytecode::compile("local x = 1\nlocal y = = 2", "broken");
+    y_test_assert(res.is_error());
+    y_test_assert(res.error().type == ScriptError::Type::Compilation);
+    y_test_assert(res.error().message.starts_with("broken:2: "));
+
+    ScriptVM vm;
+    y_test_assert(vm.create_instance(ScriptBytecode()).is_error());
+}
+
+y_test_func("Script calls and runtime errors") {
+    ScriptVM vm;
+
+    auto res = run_script(vm, R"(
+        total = 0
+        function add(a, b) total += a + b end
+        function check(expected) assert(total == expected, "wrong total") end
+        function fail()
+            error("failure")
+        end
+        function fail_object() error({}) end
+        function yield() coroutine.yield() end
+        not_a_function = 4
+    )");
+    y_test_assert(res.is_ok());
+
+    ScriptInstance script = std::move(res.unwrap());
+    y_test_assert(script.has_function("add"));
+    y_test_assert(script.has_function(std::string_view("addition", 3)));
+    y_test_assert(!script.has_function("missing"));
+    y_test_assert(!script.has_function("print"));
+    y_test_assert(!script.has_function("not_a_function"));
+    y_test_assert(is_script_error(script.call("missing"), ScriptError::Type::Runtime, "missing"));
+
+    y_test_assert(script.call("add", std::array{1.0, 2.0}).is_ok());
+    y_test_assert(script.call("add", std::array{3.0, 4.0}).is_ok());
+    y_test_assert(script.call("check", std::array{10.0}).is_ok());
+    y_test_assert(is_script_error(script.call("check", std::array{11.0}), ScriptError::Type::Runtime, "wrong total"));
+
+    y_test_assert(is_script_error(script.call("fail"), ScriptError::Type::Runtime, "test:6: failure"));
+    y_test_assert(is_script_error(script.call("fail_object"), ScriptError::Type::Runtime, "table"));
+    y_test_assert(is_script_error(script.call("yield"), ScriptError::Type::Runtime, "yield"));
+
+    // Errors must not break the instance, or leak stack space
+    for(usize i = 0; i != 10000; ++i) {
+        y_test_assert(script.call("fail").is_error());
+    }
+    y_test_assert(script.call("check", std::array{10.0}).is_ok());
+
+    // Errors in the body prevent the instance from being created
+    const auto failed = run_script(vm, "local x = nil\nx.y = 1");
+    y_test_assert(failed.is_error());
+    y_test_assert(failed.error().type == ScriptError::Type::Runtime);
+    y_test_assert(failed.error().message.starts_with("test:2: "));
+}
+
+y_test_func("Script environments are isolated") {
+    ScriptVM vm;
+
+    const auto bytecode = ScriptBytecode::compile(R"(
+        assert(value == nil)
+        value = 0
+        function increment() value += 1 end
+        function check(expected) assert(value == expected) end
+    )", "test");
+    y_test_assert(bytecode.is_ok());
+
+    core::Vector<ScriptInstance> scripts;
+    for(usize i = 0; i != 100; ++i) {
+        auto res = vm.create_instance(bytecode.unwrap());
+        y_test_assert(res.is_ok());
+        scripts.emplace_back(std::move(res.unwrap()));
+    }
+
+    for(usize i = 0; i != scripts.size(); ++i) {
+        for(usize k = 0; k != i; ++k) {
+            y_test_assert(scripts[i].call("increment").is_ok());
+        }
+    }
+
+    // Instances that are still alive must survive garbage collections
+    vm.set_time_budget(core::Duration::seconds(10.0));
+    y_test_assert(run_script(vm, "for i = 1, 100000 do local t = {i} end").is_ok());
+
+    for(usize i = 0; i != scripts.size(); ++i) {
+        y_test_assert(scripts[i].call("check", std::array{double(i)}).is_ok());
+    }
+}
+
+y_test_func("Script sandbox") {
+    ScriptVM vm;
+
+    for(const std::string_view source : {
+            "math.sin = nil",
+            "string.format = nil",
+            "getmetatable('').__index = nil",
+            "getmetatable(getfenv()).__index = nil",
+            "getmetatable(getfenv()).__index.print = nil",
+        }) {
+        y_test_assert(run_script(vm, source).is_error());
+    }
+
+    y_test_assert(run_script(vm, "assert(io == nil and require == nil and loadstring == nil and os.execute == nil)").is_ok());
+
+    // Shadowing a builtin only affects the script that does it
+    y_test_assert(run_script(vm, "print = nil; math = nil").is_ok());
+    y_test_assert(run_script(vm, "assert(print and math.sin)").is_ok());
+
+    // Looking for functions must not run script code
+    auto res = run_script(vm, "setmetatable(getfenv(), {__index = function() error('index') end})");
+    y_test_assert(res.is_ok());
+    y_test_assert(!res.unwrap().has_function("missing"));
+}
+
+y_test_func("Script time budget") {
+    ScriptVM vm;
+    vm.set_time_budget(core::Duration::milliseconds(20.0));
+
+    for(const std::string_view source : {
+            "while true do end",
+            "while true do pcall(function() while true do end end) end",
+            "pcall(function() while true do end end)",
+            "while true do coroutine.wrap(function() while true do end end)() end",
+            "while true do local co = coroutine.create(function() while true do end end) coroutine.resume(co) end",
+        }) {
+        const core::StopWatch timer;
+        const auto res = run_script(vm, source);
+        y_test_assert(res.is_error());
+        y_test_assert(res.error().type == ScriptError::Type::Timeout);
+        y_test_assert(timer.elapsed() < core::Duration::seconds(5.0));
+    }
+
+    // Infinite recursion overflows the script stack before running out of time
+    vm.set_time_budget(core::Duration::seconds(10.0));
+    const auto overflow = run_script(vm, "local function f() return f() end f()");
+    y_test_assert(overflow.is_error());
+    y_test_assert(overflow.error().type == ScriptError::Type::Runtime);
+    y_test_assert(overflow.error().message.view().find("stack overflow") != std::string_view::npos);
+    vm.set_time_budget(core::Duration::milliseconds(20.0));
+
+    // The budget is per call, and a timeout does not break the instance
+    auto res = run_script(vm, R"(
+        function loop() while true do end end
+        function ok() for i = 1, 100 do end end
+    )");
+    y_test_assert(res.is_ok());
+    y_test_assert(is_script_error(res.unwrap().call("loop"), ScriptError::Type::Timeout, "test:2: "));
+    y_test_assert(res.unwrap().call("ok").is_ok());
+}
+
+y_test_func("Script print") {
+    const auto prev_callback = log_callback();
+    void* prev_user_data = log_callback_user_data();
+    y_defer(set_log_callback(prev_callback, prev_user_data));
+
+    core::String logged;
+    set_log_callback([](std::string_view msg, Log, void* user_data) {
+        *static_cast<core::String*>(user_data) = msg;
+        return true;
+    }, &logged);
+
+    ScriptVM vm;
+    y_test_assert(run_script(vm, "\nprint('hello', 4, nil, true)").is_ok());
+    y_test_assert(logged == "test:2: hello\t4\tnil\ttrue");
+}
+
+y_test_func("Script instance moves") {
+    ScriptVM vm;
+
+    ScriptInstance script;
+    y_test_assert(script.is_null());
+    y_test_assert(script.call("f").is_error());
+
+    for(usize i = 0; i != 3; ++i) {
+        auto res = run_script(vm, "function f() end");
+        y_test_assert(res.is_ok());
+        script = std::move(res.unwrap());
+    }
+    y_test_assert(!script.is_null());
+
+    const ScriptInstance moved = std::move(script);
+    y_test_assert(script.is_null());
+    y_test_assert(moved.has_function("f"));
 }
 
 }

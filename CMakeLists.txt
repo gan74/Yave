@@ -250,6 +250,12 @@ if(YAVE_BUILD_YAVE)
         target_link_libraries(yave PUBLIC TracyClient)
     endif()
 
+    # Only the VM and the compiler are needed
+    set(LUAU_BUILD_CLI OFF CACHE BOOL "" FORCE)
+    set(LUAU_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    add_subdirectory(external/luau EXCLUDE_FROM_ALL)
+    target_link_libraries(yave PRIVATE Luau.VM Luau.Compiler)
+
     target_link_libraries(yave PUBLIC y Jolt)
     target_include_directories(yave PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}
