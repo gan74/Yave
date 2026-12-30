@@ -40,12 +40,24 @@ struct StdVertexData {
     float2 uv;
 };
 
+// Loads a tightly packed T through a uint* so that no pointer to struct ends up in the SPIR-V (see SLANG_PTR)
+T load_bda<T>(uint* ptr, uint index) {
+    static const uint word_count = sizeof(T) / 4;
+
+    uint words[word_count];
+    [ForceUnroll]
+    for(uint i = 0; i != word_count; ++i) {
+        words[i] = ptr[index * word_count + i];
+    }
+    return bit_cast<T>(words);
+}
+
 StdVertexData read_vertex(uint vertex_index, StaticMeshData mesh_data) {
     StdVertexData vert;
 
-    vert.position = mesh_data.positions[vertex_index].to_float3();
-    vert.packed_normal_tangent_sign = mesh_data.tbns[vertex_index];
-    vert.uv = mesh_data.uvs[vertex_index];
+    vert.position = load_bda<UnalignedFloat3>(mesh_data.positions, vertex_index).to_float3();
+    vert.packed_normal_tangent_sign = load_bda<uint2>(mesh_data.tbns, vertex_index);
+    vert.uv = load_bda<float2>(mesh_data.uvs, vertex_index);
 
     return vert;
 }
