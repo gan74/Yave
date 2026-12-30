@@ -29,6 +29,8 @@ SOFTWARE.
 #include "EntityWorld.h"
 #endif
 
+#include <yave/script/ScriptBinder.h>
+
 
 namespace yave {
 namespace ecs {
@@ -41,6 +43,18 @@ std::unique_ptr<ComponentContainerBase> create_container() {
 template<typename T>
 void create_or_replace_component(EntityWorld& world, EntityId id) {
     world.add_or_replace_component<T>(id);
+}
+
+template<typename T>
+void ComponentContainer<T>::bind_script(ScriptComponentApi& api) const {
+    unused(api);
+    if constexpr(Scriptable<T>) {
+        ScriptBinder<T> binder(api, {
+            [](const EntityWorld& world, EntityId id) { return world.component<T>(id); },
+            [](EntityWorld& world, EntityId id) { return world.component_mut<T>(id); }
+        });
+        T::bind_script(binder);
+    }
 }
 
 template<typename... Ts>
@@ -93,6 +107,16 @@ void ComponentBox<T>::add_or_replace(EntityWorld& world, EntityId id) const {
 
 
 }
+
+
+template<typename S>
+S& ScriptContext::system() const {
+    if(S* sys = world.template find_system<S>()) {
+        return *sys;
+    }
+    throw ScriptBindingError(fmt("{} is not available", clean_type_name<S>()));
+}
+
 }
 
 #endif // YAVE_ECS_ENTITYWORLD_INL

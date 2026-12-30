@@ -45,6 +45,7 @@ class PointLightComponent final : public LocalLightBase {
         AABB aabb() const;
 
         void inspect(ecs::ComponentInspector* inspector);
+        static void bind_script(ScriptBinder<PointLightComponent>& binder);
 
         y_reflect(PointLightComponent, _color, _intensity, _range, _min_radius, _falloff, _cast_shadow, _shadow_lod)
 

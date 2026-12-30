@@ -26,6 +26,7 @@ SOFTWARE.
 #include <yave/assets/AssetLoader.h>
 
 #include <yave/ecs/ComponentInspector.h>
+#include <yave/script/ScriptBinder.h>
 
 namespace yave {
 
@@ -67,6 +68,9 @@ void SkyLightComponent::inspect(ecs::ComponentInspector* inspector) {
     inspector->inspect("Display sky", _display_sky);
 }
 
-
+void SkyLightComponent::bind_script(ScriptBinder<SkyLightComponent>& binder) {
+    binder.property("intensity", &SkyLightComponent::_intensity);
+    binder.property("display_sky", &SkyLightComponent::_display_sky);
 }
 
+}

@@ -46,6 +46,7 @@ class RigidBodyComponent final {
         }
 
         void inspect(ecs::ComponentInspector* inspector);
+        static void bind_script(ScriptBinder<RigidBodyComponent>& binder);
 
         y_reflect(RigidBodyComponent, _type)
 

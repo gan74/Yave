@@ -76,6 +76,15 @@ class LocalLightBase : public ecs::RequireComponent<TransformableComponent> {
 
         void inspect(ecs::ComponentInspector* inspector);
 
+        template<typename T>
+        static void bind_script(ScriptBinder<T>& binder) {
+            binder.property("color", &LocalLightBase::_color);
+            binder.property("intensity", &LocalLightBase::_intensity);
+            binder.property("range", &LocalLightBase::_range);
+            binder.property("min_radius", &LocalLightBase::_min_radius);
+            binder.property("falloff", &LocalLightBase::_falloff);
+        }
+
     protected:
         math::Vec3 _color = math::Vec3{1.0f};
         float _intensity = 1.0f;

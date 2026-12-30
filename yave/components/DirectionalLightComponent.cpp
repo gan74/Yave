@@ -24,6 +24,7 @@ SOFTWARE.
 
 #include <yave/camera/Camera.h>
 #include <yave/ecs/ComponentInspector.h>
+#include <yave/script/ScriptBinder.h>
 
 namespace yave {
 
@@ -118,6 +119,16 @@ void DirectionalLightComponent::inspect(ecs::ComponentInspector* inspector) {
     inspector->inspect("Last cascade distance", _last_cascade_distance,   10.0f, std::numeric_limits<float>::max(), ecs::ComponentInspector::FloatRole::Distance);
 }
 
-
+void DirectionalLightComponent::bind_script(ScriptBinder<DirectionalLightComponent>& binder) {
+    binder.property("color", &DirectionalLightComponent::_color);
+    binder.property("direction", &DirectionalLightComponent::_direction);
+    binder.property("intensity", &DirectionalLightComponent::_intensity);
+    binder.property("disk_size", &DirectionalLightComponent::_disk_size);
+    binder.property("cast_shadow", &DirectionalLightComponent::_cast_shadow);
+    binder.property("cast_gi", &DirectionalLightComponent::_cast_gi);
+    binder.property("shadow_lod", &DirectionalLightComponent::_shadow_lod);
+    binder.property("first_cascade_distance", &DirectionalLightComponent::_first_cascade_distance);
+    binder.property("last_cascade_distance", &DirectionalLightComponent::_last_cascade_distance);
 }
 
+}

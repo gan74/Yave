@@ -21,6 +21,7 @@ SOFTWARE.
 **********************************/
 
 #include "ScriptVM.h"
+#include "ScriptBindings.h"
 
 #include <y/utils/format.h>
 #include <y/utils/log.h>
@@ -143,22 +144,28 @@ bool ScriptInstance::has_function(std::string_view name) const {
     return found;
 }
 
-core::Result<void, ScriptError> ScriptInstance::call(std::string_view name, core::Span<double> args) {
+core::Result<void, ScriptError> ScriptInstance::call_with_values(std::string_view name, core::Span<ScriptValue> args) {
     if(!has_function(name)) {
         return core::Err(ScriptError{ScriptError::Type::Runtime, fmt_to_owned("Function \"{}\" does not exist", name)});
     }
 
     lua_rawcheckstack(_thread, int(args.size()) + 1);
     push_script_function(_thread, name);
-    for(const double arg : args) {
-        lua_pushnumber(_thread, arg);
+    for(const ScriptValue& arg : args) {
+        ScriptBindings::push_value(_thread, arg);
     }
     return _vm->protected_call(_thread, int(args.size()));
 }
 
 
 
-ScriptVM::ScriptVM() {
+ScriptVM::ScriptVM() : ScriptVM(static_cast<ecs::EntityWorld*>(nullptr)) {
+}
+
+ScriptVM::ScriptVM(ecs::EntityWorld& world) : ScriptVM(&world) {
+}
+
+ScriptVM::ScriptVM(ecs::EntityWorld* world) : _bindings(std::make_unique<ScriptBindings>(world)) {
     _state = luaL_newstate();
     y_always_assert(_state, "Unable to create script VM");
 
@@ -166,6 +173,8 @@ ScriptVM::ScriptVM() {
 
     lua_pushcfunction(_state, script_print, "print");
     lua_setglobal(_state, "print");
+
+    _bindings->register_globals(_state);
 
     luaL_sandbox(_state);
 

@@ -43,6 +43,7 @@ class SkyLightComponent final : public ecs::RegisterComponent<SkyLightComponent,
         void load_assets(AssetLoadingContext& loading_ctx);
 
         void inspect(ecs::ComponentInspector* inspector);
+        static void bind_script(ScriptBinder<SkyLightComponent>& binder);
 
         y_reflect(SkyLightComponent, _probe, _intensity, _display_sky)
 

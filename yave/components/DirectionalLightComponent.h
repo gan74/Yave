@@ -61,6 +61,7 @@ class DirectionalLightComponent final {
         usize cascades() const;
 
         void inspect(ecs::ComponentInspector* inspector);
+        static void bind_script(ScriptBinder<DirectionalLightComponent>& binder);
 
         y_reflect(DirectionalLightComponent, _color, _direction, _intensity, _disk_size, _cast_shadow, _cast_gi, _shadow_lod, _first_cascade_distance, _last_cascade_distance)
 

@@ -123,6 +123,7 @@ class EntityWorld : NonMovable {
 
         bool is_component_required(EntityId id, ComponentTypeIndex type) const;
         void remove_component(EntityId id, ComponentTypeIndex type);
+        bool is_removal_pending(EntityId id, ComponentTypeIndex type) const;
 
 
 

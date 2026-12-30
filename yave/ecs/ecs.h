@@ -160,6 +160,11 @@ concept Inspectable = requires(T comp) {
 };
 
 template<typename T>
+concept Scriptable = requires(ScriptBinder<T>& binder) {
+    T::bind_script(binder);
+};
+
+template<typename T>
 concept Registerable = requires(T comp) {
     comp.register_component_type(static_cast<System*>(nullptr));
 };

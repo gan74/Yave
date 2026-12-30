@@ -60,6 +60,7 @@ class SpotLightComponent final : public LocalLightBase {
         math::Vec2 attenuation_scale_offset() const;
 
         void inspect(ecs::ComponentInspector* inspector);
+        static void bind_script(ScriptBinder<SpotLightComponent>& binder);
 
         y_reflect(SpotLightComponent,
             _color, _intensity, _range, _min_radius, _falloff,

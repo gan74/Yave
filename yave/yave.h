@@ -35,6 +35,9 @@ namespace yave {
 
 using namespace y;
 
+template<typename T>
+class ScriptBinder;
+
 }
 
 // Hack to get stuff from the editor

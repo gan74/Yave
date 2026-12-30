@@ -54,6 +54,8 @@ class ComponentContainerBase : NonMovable {
         virtual ComponentRuntimeInfo runtime_info() const = 0;
         virtual void inspect_component(EntityId id, ComponentInspector* inspector) = 0;
 
+        virtual void bind_script(ScriptComponentApi& api) const = 0;
+
         virtual std::unique_ptr<ComponentBoxBase> create_box(EntityId id) const = 0;
 
 
@@ -166,6 +168,9 @@ class ComponentContainer final : public ComponentContainerBase {
                 _mutated.insert(id);
             }
         }
+
+        // EntityWorld.inl
+        void bind_script(ScriptComponentApi& api) const override;
 
         std::unique_ptr<ComponentBoxBase> create_box(EntityId id) const override {
             const T* comp = try_get(id);

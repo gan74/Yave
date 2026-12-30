@@ -23,6 +23,7 @@ SOFTWARE.
 #include "PointLightComponent.h"
 
 #include <yave/ecs/ComponentInspector.h>
+#include <yave/script/ScriptBinder.h>
 
 namespace yave {
 
@@ -50,6 +51,12 @@ void PointLightComponent::inspect(ecs::ComponentInspector* inspector) {
     LocalLightBase::inspect(inspector);
     inspector->inspect("Cast shadow", _cast_shadow);
     inspector->inspect("Shadow LoD", _shadow_lod, 8);
+}
+
+void PointLightComponent::bind_script(ScriptBinder<PointLightComponent>& binder) {
+    LocalLightBase::bind_script(binder);
+    binder.property("cast_shadow", &PointLightComponent::_cast_shadow);
+    binder.property("shadow_lod", &PointLightComponent::_shadow_lod);
 }
 
 }

@@ -23,6 +23,7 @@ SOFTWARE.
 #include "TransformableComponent.h"
 
 #include <yave/ecs/ComponentInspector.h>
+#include <yave/script/ScriptBinder.h>
 
 namespace yave {
 
@@ -35,6 +36,11 @@ void TransformableComponent::set_transform(const math::Transform<>& tr) {
 
 void TransformableComponent::set_position(const math::Vec3& pos) {
     _transform.position() = pos;
+}
+
+void TransformableComponent::set_rotation(const math::Quaternion<>& rotation) {
+    const auto [position, _, scale] = _transform.decompose();
+    _transform = math::Transform<>(position, rotation, scale);
 }
 
 const math::Transform<>& TransformableComponent::transform() const {
@@ -57,6 +63,10 @@ const math::Vec3& TransformableComponent::position() const {
     return _transform.position();
 }
 
+math::Quaternion<> TransformableComponent::rotation() const {
+    return std::get<1>(_transform.decompose());
+}
+
 math::Vec3 TransformableComponent::to_global(const math::Vec3& pos) const {
     return _transform.transform_point(pos);
 }
@@ -74,5 +84,13 @@ void TransformableComponent::inspect(ecs::ComponentInspector* inspector) {
     inspector->inspect("Transform", _transform);
 }
 
+void TransformableComponent::bind_script(ScriptBinder<TransformableComponent>& binder) {
+    binder.property("position", &TransformableComponent::position, &TransformableComponent::set_position);
+    binder.property("rotation", &TransformableComponent::rotation, &TransformableComponent::set_rotation);
+    binder.property("forward", &TransformableComponent::forward);
+    binder.property("right", &TransformableComponent::right);
+    binder.property("up", &TransformableComponent::up);
+    binder.method("to_global", [](const TransformableComponent& tr, const math::Vec3& pos) { return tr.to_global(pos); });
 }
 
+}

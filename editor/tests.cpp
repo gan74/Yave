@@ -31,6 +31,9 @@ SOFTWARE.
 #include <yave/blueprints/TriggerBlueprintNode.h>
 #include <yave/blueprints/blueprint_nodes.h>
 #include <yave/components/TransformableComponent.h>
+#include <yave/components/PointLightComponent.h>
+#include <yave/components/SpotLightComponent.h>
+#include <yave/components/RigidBodyComponent.h>
 #include <yave/scene/SpatialPartition.h>
 #include <yave/script/ScriptVM.h>
 #include <yave/utils/IndexAllocator.h>
@@ -249,6 +252,31 @@ class TestOutputBlueprintNode final : public BlueprintNode {
     private:
         u32 _index = 0;
         float _default = 0.0f;
+};
+
+
+struct Scripted : RequireComponent<Position> {
+    float number = 1.0f;
+    u32 integer = 2;
+    bool flag = false;
+    core::String text;
+    math::Vec3 vec;
+    EntityId other;
+
+    static void bind_script(ScriptBinder<Scripted>& binder) {
+        binder.property("number", &Scripted::number);
+        binder.property("integer", &Scripted::integer);
+        binder.property("flag", &Scripted::flag);
+        binder.property("text", &Scripted::text);
+        binder.property("vec", &Scripted::vec);
+        binder.property("other", &Scripted::other);
+        binder.property("read_only", [](const Scripted& s) { return s.number * 2.0f; });
+        binder.method("sum", [](const Scripted& s, float a, float b) { return s.number + a + b; });
+        binder.method("reset", [](Scripted& s) { s.number = 0.0f; });
+        binder.method("entity", [](const ScriptContext& context, const Scripted&) { return context.entity; });
+    }
+
+    y_reflect(Scripted, number, integer, flag, text, vec, other)
 };
 
 
@@ -5206,10 +5234,10 @@ y_test_func("Script calls and runtime errors") {
     y_test_assert(!script.has_function("not_a_function"));
     y_test_assert(is_script_error(script.call("missing"), ScriptError::Type::Runtime, "missing"));
 
-    y_test_assert(script.call("add", std::array{1.0, 2.0}).is_ok());
-    y_test_assert(script.call("add", std::array{3.0, 4.0}).is_ok());
-    y_test_assert(script.call("check", std::array{10.0}).is_ok());
-    y_test_assert(is_script_error(script.call("check", std::array{11.0}), ScriptError::Type::Runtime, "wrong total"));
+    y_test_assert(script.call("add", 1.0, 2.0).is_ok());
+    y_test_assert(script.call("add", 3.0, 4.0).is_ok());
+    y_test_assert(script.call("check", 10.0).is_ok());
+    y_test_assert(is_script_error(script.call("check", 11.0), ScriptError::Type::Runtime, "wrong total"));
 
     y_test_assert(is_script_error(script.call("fail"), ScriptError::Type::Runtime, "test:6: failure"));
     y_test_assert(is_script_error(script.call("fail_object"), ScriptError::Type::Runtime, "table"));
@@ -5219,7 +5247,7 @@ y_test_func("Script calls and runtime errors") {
     for(usize i = 0; i != 10000; ++i) {
         y_test_assert(script.call("fail").is_error());
     }
-    y_test_assert(script.call("check", std::array{10.0}).is_ok());
+    y_test_assert(script.call("check", 10.0).is_ok());
 
     // Errors in the body prevent the instance from being created
     const auto failed = run_script(vm, "local x = nil\nx.y = 1");
@@ -5257,7 +5285,7 @@ y_test_func("Script environments are isolated") {
     y_test_assert(run_script(vm, "for i = 1, 100000 do local t = {i} end").is_ok());
 
     for(usize i = 0; i != scripts.size(); ++i) {
-        y_test_assert(scripts[i].call("check", std::array{double(i)}).is_ok());
+        y_test_assert(scripts[i].call("check", double(i)).is_ok());
     }
 }
 
@@ -5336,6 +5364,293 @@ y_test_func("Script print") {
     ScriptVM vm;
     y_test_assert(run_script(vm, "\nprint('hello', 4, nil, true)").is_ok());
     y_test_assert(logged == "test:2: hello\t4\tnil\ttrue");
+}
+
+y_test_func("Script component properties and methods") {
+    EntityWorld world;
+    ScriptVM vm(world);
+
+    const EntityId id = world.create_entity();
+    const EntityId other = world.create_entity();
+    world.add_or_replace_component<Scripted>(id);
+
+    auto res = run_script(vm, R"(
+        function set(self, other)
+            local comp = self:get(Scripted)
+            assert(comp.number == 1 and comp.integer == 2 and comp.other == nil)
+            comp.number += 4
+            comp.integer = 7
+            comp.flag = true
+            comp.text = "hello"
+            comp.vec = vector.create(1, 2, 3) * 2
+            comp.other = other
+            assert(comp.read_only == 10)
+            assert(comp:sum(1, 2) == 8)
+            assert(comp:entity() == self and comp.other == other and self ~= other)
+            assert(comp == self:get(Scripted))
+        end
+        function reset(self) self:get(Scripted):reset() end
+        function clear(self) self:get(Scripted).other = nil end
+    )");
+    y_test_assert(res.is_ok());
+
+    ScriptInstance& script = res.unwrap();
+    y_test_assert(script.call("set", id, other).is_ok());
+
+    const Scripted* comp = world.component<Scripted>(id);
+    y_test_assert(comp->number == 5.0f);
+    y_test_assert(comp->integer == 7);
+    y_test_assert(comp->flag);
+    y_test_assert(comp->text == "hello");
+    y_test_assert(comp->vec == math::Vec3(2.0f, 4.0f, 6.0f));
+    y_test_assert(comp->other == other);
+
+    y_test_assert(script.call("reset", id).is_ok());
+    y_test_assert(comp->number == 0.0f);
+
+    y_test_assert(script.call("clear", id).is_ok());
+    y_test_assert(!comp->other.is_valid());
+}
+
+y_test_func("Script component errors") {
+    EntityWorld world;
+    ScriptVM vm(world);
+
+    const EntityId id = world.create_entity();
+    world.add_or_replace_component<Scripted>(id);
+
+    const std::array<std::pair<std::string_view, std::string_view>, 13> errors = {{
+        {"self:get(Scripted).missing = 1", "test:1: Scripted has no property \"missing\""},
+        {"return self:get(Scripted).missing", "test:1: Scripted has no property \"missing\""},
+        {"self:get(Scripted):missing()", "Scripted has no method \"missing\""},
+        {"self:get(Scripted).read_only = 1", "Scripted.read_only is read-only"},
+        {"self:get(Scripted).number = 'a'", "Scripted.number: expected number, got string"},
+        {"self:get(Scripted).integer = -1", "Scripted.integer: expected an integer"},
+        {"self:get(Scripted).integer = 1.5", "Scripted.integer: expected an integer"},
+        {"self:get(Scripted).number = {}", "Scripted.number: unsupported value"},
+        {"self:get(Scripted):sum(1)", "Scripted.sum: expected 2 arguments, got 1"},
+        {"return self:get(Scripted).sum", "Scripted.sum is a method"},
+        {"self:get('Scripted')", "expected component type, got string"},
+        {"self:add(Scripted, { missing = 1 })", "Scripted has no property \"missing\""},
+        {"self:missing()", "Entity has no method \"missing\""},
+    }};
+
+    for(const auto& [source, message] : errors) {
+        auto res = run_script(vm, fmt_to_owned("function f(self) {} end", source));
+        y_test_assert(res.is_ok());
+        y_test_assert(is_script_error(res.unwrap().call("f", id), ScriptError::Type::Runtime, message));
+    }
+
+    const Scripted* comp = world.component<Scripted>(id);
+    y_test_assert(comp->number == 1.0f && comp->integer == 2);
+
+    ScriptVM no_world;
+    auto res = run_script(no_world, "assert(Scripted == nil) function f(self) self:exists() end");
+    y_test_assert(res.is_ok());
+    y_test_assert(is_script_error(res.unwrap().call("f", id), ScriptError::Type::Runtime, "no world"));
+}
+
+y_test_func("Script only writes mutate components") {
+    EntityWorld world;
+    ScriptVM vm(world);
+
+    const EntityId id = world.create_entity();
+    world.add_or_replace_component<Scripted>(id);
+
+    auto res = run_script(vm, R"(
+        function read(self)
+            local comp = self:get(Scripted)
+            local x = comp.number + comp.read_only + comp:sum(1, 2)
+        end
+        function add_existing(self) self:add(Scripted) end
+        function invalid(self) self:get(Scripted).number = "a" end
+        function write(self) self:get(Scripted).number = 3 end
+        function mutate(self) self:get(Scripted):reset() end
+    )");
+    y_test_assert(res.is_ok());
+
+    const auto is_mutated = [&] { return container_of<Scripted>(world)->mutated_ids().contains(id); };
+
+    for(const std::string_view name : {"read", "add_existing"}) {
+        world.process_deferred_changes();
+        y_test_assert(res.unwrap().call(name, id).is_ok());
+        y_test_assert(!is_mutated());
+    }
+
+    y_test_assert(res.unwrap().call("invalid", id).is_error());
+    y_test_assert(!is_mutated());
+
+    for(const std::string_view name : {"write", "mutate"}) {
+        world.process_deferred_changes();
+        y_test_assert(res.unwrap().call(name, id).is_ok());
+        y_test_assert(is_mutated());
+    }
+}
+
+y_test_func("Script add and remove components") {
+    EntityWorld world;
+    ScriptVM vm(world);
+
+    const EntityId id = world.create_entity();
+
+    auto res = run_script(vm, R"(
+        function add(self)
+            assert(not self:has(Scripted) and self:get(Scripted) == nil)
+            local comp = self:add(Scripted, { number = 5, flag = true })
+            assert(self:has(Scripted) and self:has(Position))
+            assert(comp.number == 5 and comp.flag and comp.integer == 2)
+        end
+        function add_existing(self)
+            local comp = self:add(Scripted, { integer = 9 })
+            assert(comp.number == 5 and comp.integer == 9)
+        end
+        function remove(self)
+            self:remove(Scripted)
+            assert(self:has(Scripted))
+        end
+        function remove_required(self) self:remove(Position) end
+        function remove_both(self)
+            self:remove(Scripted)
+            self:remove(Position)
+        end
+        function readd(self)
+            self:remove(Scripted)
+            assert(self:add(Scripted).number == 1)
+        end
+        function remove_missing(self) self:remove(Velocity) end
+        function add_unbound(self)
+            self:add(Velocity)
+            assert(self:has(Velocity))
+        end
+    )");
+    y_test_assert(res.is_ok());
+    ScriptInstance& script = res.unwrap();
+
+    y_test_assert(script.call("add", id).is_ok());
+    y_test_assert(script.call("add_existing", id).is_ok());
+
+    y_test_assert(is_script_error(script.call("remove_required", id), ScriptError::Type::Runtime, "Position can not be removed: it is required by Scripted"));
+    world.process_deferred_changes();
+    y_test_assert(world.has_component<Position>(id));
+
+    y_test_assert(script.call("readd", id).is_ok());
+    world.process_deferred_changes();
+    y_test_assert(world.has_component<Scripted>(id));
+
+    y_test_assert(script.call("remove", id).is_ok());
+    world.process_deferred_changes();
+    y_test_assert(!world.has_component<Scripted>(id));
+    y_test_assert(world.has_component<Position>(id));
+
+    y_test_assert(script.call("add", id).is_ok());
+    y_test_assert(script.call("remove_both", id).is_ok());
+    world.process_deferred_changes();
+    y_test_assert(!world.has_component<Scripted>(id));
+    y_test_assert(!world.has_component<Position>(id));
+
+    y_test_assert(script.call("remove_missing", id).is_ok());
+    y_test_assert(script.call("add_unbound", id).is_ok());
+    y_test_assert(world.has_component<Velocity>(id));
+}
+
+y_test_func("Script handles outlive components and entities") {
+    EntityWorld world;
+    ScriptVM vm(world);
+
+    const EntityId id = world.create_entity();
+    world.add_or_replace_component<Scripted>(id);
+
+    auto res = run_script(vm, R"(
+        local comp, entity
+        function store(self)
+            entity = self
+            comp = self:get(Scripted)
+        end
+        function check(expected) assert(comp.number == expected) end
+        function has() return entity:has(Scripted) end
+        function check_exists(expected) assert(entity:exists() == expected) end
+    )");
+    y_test_assert(res.is_ok());
+    ScriptInstance& script = res.unwrap();
+
+    y_test_assert(script.call("store", id).is_ok());
+
+    // Force the component storage to grow
+    for(usize i = 0; i != 1000; ++i) {
+        world.add_or_replace_component<Scripted>(world.create_entity());
+    }
+    world.component_mut<Scripted>(id)->number = 12.0f;
+    y_test_assert(script.call("check", 12.0).is_ok());
+
+    world.remove_component<Scripted>(id);
+    world.process_deferred_changes();
+    y_test_assert(is_script_error(script.call("check", 12.0), ScriptError::Type::Runtime, "component no longer exists"));
+    y_test_assert(script.call("check_exists", true).is_ok());
+
+    world.remove_entity(id);
+    world.process_deferred_changes();
+    y_test_assert(script.call("check_exists", false).is_ok());
+    y_test_assert(is_script_error(script.call("has"), ScriptError::Type::Runtime, "entity no longer exists"));
+
+    // The index is reused, but the handle must not refer to the new entity
+    world.add_or_replace_component<Scripted>(world.create_entity());
+    y_test_assert(script.call("check_exists", false).is_ok());
+    y_test_assert(script.call("check", 1.0).is_error());
+}
+
+y_test_func("Script engine components") {
+    EntityWorld world;
+    ScriptVM vm(world);
+
+    const EntityId id = world.create_entity();
+    world.add_or_replace_component<TransformableComponent>(id, math::Transform<>(math::Vec3(1.0f, 2.0f, 3.0f), math::Quaternion<>(), math::Vec3(2.0f)));
+
+    auto res = run_script(vm, R"(
+        function transform(self)
+            local tr = self:get(Transformable)
+            assert(tr.position == vector.create(1, 2, 3))
+            tr.position += vector.create(1, 0, 0)
+            tr.rotation = quat.from_axis_angle(vector.create(0, 0, 1), math.pi / 2)
+            assert(math.abs(tr.rotation.angle - math.pi / 2) < 0.001)
+            assert(vector.magnitude(tr.rotation * vector.create(1, 0, 0) - vector.create(0, 1, 0)) < 0.001)
+            tr.rotation *= quat.from_axis_angle(vector.create(0, 0, 1), math.pi / 2)
+            assert(vector.magnitude(tr:to_global(vector.create(1, 0, 0)) - vector.create(0, 2, 3)) < 0.001)
+        end
+        function lights(self)
+            self:add(PointLight, { intensity = 5, range = 20, cast_shadow = true, shadow_lod = 3 })
+            self:add(SpotLight, { color = vector.create(1, 0, 0), half_angle = 0.5 })
+        end
+        function body(self)
+            local body = self:add(RigidBody)
+            assert(body.type == "Static")
+            body.type = "Dynamic"
+            assert(body.type == "Dynamic")
+        end
+        function bad_type(self) self:get(RigidBody).type = "Liquid" end
+        function impulse(self) self:get(RigidBody):add_impulse(vector.create(0, 0, 1)) end
+        function null_axis() quat.from_axis_angle(vector.zero, 1) end
+    )");
+    y_test_assert(res.is_ok());
+    ScriptInstance& script = res.unwrap();
+
+    y_test_assert(script.call("transform", id).is_ok());
+    const auto [position, rotation, scale] = world.component<TransformableComponent>(id)->transform().decompose();
+    y_test_assert(position == math::Vec3(2.0f, 2.0f, 3.0f));
+    y_test_assert((scale - math::Vec3(2.0f)).length() < 0.001f);
+
+    y_test_assert(script.call("lights", id).is_ok());
+    const PointLightComponent* point = world.component<PointLightComponent>(id);
+    y_test_assert(point->intensity() == 5.0f && point->range() == 20.0f && point->cast_shadow() && point->shadow_lod() == 3);
+    const SpotLightComponent* spot = world.component<SpotLightComponent>(id);
+    y_test_assert(spot->color() == math::Vec3(1.0f, 0.0f, 0.0f) && spot->half_angle() == 0.5f);
+
+    y_test_assert(script.call("body", id).is_ok());
+    y_test_assert(is_script_error(script.call("bad_type", id), ScriptError::Type::Runtime, "unknown body type \"Liquid\""));
+    y_test_assert(is_script_error(script.call("impulse", id), ScriptError::Type::Runtime, "JoltPhysicsSystem is not available"));
+    y_test_assert(is_script_error(script.call("null_axis"), ScriptError::Type::Runtime, "axis is null"));
+
+    world.add_system<JoltPhysicsSystem>();
+    y_test_assert(script.call("impulse", id).is_ok());
 }
 
 y_test_func("Script instance moves") {

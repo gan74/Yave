@@ -366,6 +366,13 @@ void EntityWorld::remove_component(EntityId id, ComponentTypeIndex type) {
     }
 }
 
+bool EntityWorld::is_removal_pending(EntityId id, ComponentTypeIndex type) const {
+    if(const auto* container = find_container(type)) {
+        return container->pending_deletions().contains(id);
+    }
+    return false;
+}
+
 const ComponentContainerBase* EntityWorld::find_container(ComponentTypeIndex type_id) const {
     y_debug_assert(_containers.size() > usize(type_id));
     return _containers[usize(type_id)].get();

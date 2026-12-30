@@ -34,6 +34,7 @@ class TransformableComponent final {
 
         void set_transform(const math::Transform<>& tr);
         void set_position(const math::Vec3& pos);
+        void set_rotation(const math::Quaternion<>& rotation);
 
         const math::Transform<>& transform() const;
 
@@ -42,11 +43,13 @@ class TransformableComponent final {
         const math::Vec3& up() const;
 
         const math::Vec3& position() const;
+        math::Quaternion<> rotation() const;
 
         math::Vec3 to_global(const math::Vec3& pos) const;
         AABB to_global(const AABB& aabb) const;
 
         void inspect(ecs::ComponentInspector* inspector);
+        static void bind_script(ScriptBinder<TransformableComponent>& binder);
 
         y_reflect(TransformableComponent, _transform)
 

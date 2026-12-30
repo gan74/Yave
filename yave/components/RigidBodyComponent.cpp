@@ -23,13 +23,31 @@ SOFTWARE.
 #include "RigidBodyComponent.h"
 
 #include <yave/ecs/ComponentInspector.h>
+#include <yave/script/ScriptBinder.h>
+#include <yave/systems/JoltPhysicsSystem.h>
 
 namespace yave {
 
+static constexpr std::array<std::string_view, 3> body_type_names = {"Static", "Kinematic", "Dynamic"};
+
 void RigidBodyComponent::inspect(ecs::ComponentInspector* inspector) {
-    const std::array<std::string_view, 3> values = {"Static", "Kinematic", "Dynamic"};
-    inspector->inspect("Type", _type, values);
+    inspector->inspect("Type", _type, body_type_names);
+}
+
+void RigidBodyComponent::bind_script(ScriptBinder<RigidBodyComponent>& binder) {
+    binder.property("type",
+        [](const RigidBodyComponent& body) { return body_type_names[usize(body._type)]; },
+        [](RigidBodyComponent& body, std::string_view name) {
+            const auto it = std::find(body_type_names.begin(), body_type_names.end(), name);
+            if(it == body_type_names.end()) {
+                throw ScriptBindingError(fmt("unknown body type \"{}\"", name));
+            }
+            body.set_type(Type(it - body_type_names.begin()));
+        }
+    );
+    binder.method("add_impulse", [](const ScriptContext& context, const RigidBodyComponent&, const math::Vec3& impulse) {
+        context.system<JoltPhysicsSystem>().add_impulse(context.entity, impulse);
+    });
 }
 
 }
-

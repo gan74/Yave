@@ -22,13 +22,16 @@ SOFTWARE.
 #ifndef YAVE_SCRIPT_SCRIPTVM_H
 #define YAVE_SCRIPT_SCRIPTVM_H
 
-#include <yave/yave.h>
+#include "ScriptValue.h"
 
 #include <y/core/Chrono.h>
 #include <y/core/FixedArray.h>
 #include <y/core/Result.h>
+#include <y/core/Span.h>
 #include <y/core/String.h>
 
+#include <array>
+#include <memory>
 #include <string_view>
 
 struct lua_State;
@@ -76,10 +79,16 @@ class ScriptInstance : NonCopyable {
 
         bool has_function(std::string_view name) const;
 
-        core::Result<void, ScriptError> call(std::string_view name, core::Span<double> args = {});
+        template<typename... Args>
+        core::Result<void, ScriptError> call(std::string_view name, const Args&... args) {
+            const std::array<ScriptValue, sizeof...(Args)> values = {ScriptValue(args)...};
+            return call_with_values(name, values);
+        }
 
     private:
         friend class ScriptVM;
+
+        core::Result<void, ScriptError> call_with_values(std::string_view name, core::Span<ScriptValue> args);
 
         void swap(ScriptInstance& other);
 
@@ -94,6 +103,7 @@ class ScriptVM : NonMovable {
         static constexpr core::Duration default_time_budget = core::Duration::milliseconds(250.0);
 
         ScriptVM();
+        explicit ScriptVM(ecs::EntityWorld& world);
         ~ScriptVM();
 
         void set_time_budget(core::Duration budget);
@@ -103,10 +113,13 @@ class ScriptVM : NonMovable {
     private:
         friend class ScriptInstance;
 
+        explicit ScriptVM(ecs::EntityWorld* world);
+
         static void interrupt(lua_State* state, int gc);
 
         core::Result<void, ScriptError> protected_call(lua_State* thread, int arg_count);
 
+        std::unique_ptr<ScriptBindings> _bindings;
         lua_State* _state = nullptr;
 
         core::Duration _time_budget = default_time_budget;

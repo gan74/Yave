@@ -24,6 +24,7 @@ SOFTWARE.
 
 #include <yave/camera/Camera.h>
 #include <yave/ecs/ComponentInspector.h>
+#include <yave/script/ScriptBinder.h>
 
 namespace yave {
 
@@ -91,6 +92,12 @@ void SpotLightComponent::inspect(ecs::ComponentInspector* inspector) {
     inspector->inspect("Shadow LoD", _shadow_lod, 8);
 }
 
-
+void SpotLightComponent::bind_script(ScriptBinder<SpotLightComponent>& binder) {
+    LocalLightBase::bind_script(binder);
+    binder.property("half_angle", &SpotLightComponent::_half_angle);
+    binder.property("half_inner_angle", &SpotLightComponent::_half_inner_angle);
+    binder.property("cast_shadow", &SpotLightComponent::_cast_shadow);
+    binder.property("shadow_lod", &SpotLightComponent::_shadow_lod);
 }
 
+}
