@@ -286,6 +286,7 @@ bool Swapchain::build_swapchain() {
 void Swapchain::build_sync_objects() {
     y_debug_assert(_sync_objects.is_empty());
     y_debug_assert(_image_fences.is_empty());
+    y_debug_assert(_render_complete.is_empty());
 
     const VkSemaphoreCreateInfo semaphore_create_info = vk_struct();
     VkFenceCreateInfo fence_create_info = vk_struct();
@@ -293,27 +294,34 @@ void Swapchain::build_sync_objects() {
 
     for(usize i = 0; i != image_count(); ++i) {
         auto& sync = _sync_objects.emplace_back();
-        vk_check(vkCreateSemaphore(vk_device(), &semaphore_create_info, vk_allocation_callbacks(), sync.render_complete.get_ptr_for_init()));
         vk_check(vkCreateSemaphore(vk_device(), &semaphore_create_info, vk_allocation_callbacks(), sync.image_available.get_ptr_for_init()));
         vk_check(vkCreateFence(vk_device(), &fence_create_info, vk_allocation_callbacks(), sync.fence.get_ptr_for_init()));
+
+        auto& render_complete = _render_complete.emplace_back();
+        vk_check(vkCreateSemaphore(vk_device(), &semaphore_create_info, vk_allocation_callbacks(), render_complete.get_ptr_for_init()));
 
         _image_fences.emplace_back();
     }
 
     y_debug_assert(image_count() == _sync_objects.size());
     y_debug_assert(image_count() == _image_fences.size());
+    y_debug_assert(image_count() == _render_complete.size());
 }
 
 void Swapchain::destroy_sync_objects() {
     for(auto& sync : _sync_objects) {
         vk_check(vkWaitForFences(vk_device(), 1, &sync.fence.get(), true, u64(-1)));
 
-        destroy_graphic_resource(std::move(sync.render_complete));
         destroy_graphic_resource(std::move(sync.image_available));
         destroy_graphic_resource(std::move(sync.fence));
     }
 
+    for(auto& semaphore : _render_complete) {
+        destroy_graphic_resource(std::move(semaphore));
+    }
+
     _sync_objects.clear();
+    _render_complete.clear();
     _image_fences.clear();
 }
 
@@ -371,7 +379,7 @@ void Swapchain::present(const FrameToken& token, CmdBufferRecorder&& recorder, C
     _image_fences[frame_index] = current_frame_sync.fence;
     vk_check(vkResetFences(vk_device(), 1, &current_frame_sync.fence.get()));
 
-    if(vk_swapchain_out_of_date(queue.present(std::move(recorder), token, current_frame_sync))) {
+    if(vk_swapchain_out_of_date(queue.present(std::move(recorder), token, current_frame_sync, _render_complete[token.image_index]))) {
         // Nothing ?
     }
 

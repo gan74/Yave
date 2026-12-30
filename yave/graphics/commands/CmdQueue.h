@@ -71,7 +71,7 @@ class CmdQueue final : NonMovable {
 
         const ProfiledMutexed<VkQueue>& queue() const;
 
-        VkResult present(CmdBufferRecorder&& recorder, const FrameToken& token, const Swapchain::FrameSyncObjects& swaphain_sync);
+        VkResult present(CmdBufferRecorder&& recorder, const FrameToken& token, const Swapchain::FrameSyncObjects& swaphain_sync, VkSemaphore render_complete);
 
 
 #ifdef YAVE_GPU_PROFILING

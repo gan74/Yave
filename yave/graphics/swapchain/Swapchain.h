@@ -58,7 +58,6 @@ class Swapchain : NonMovable {
     public:
         struct FrameSyncObjects {
             VkHandle<VkSemaphore> image_available;
-            VkHandle<VkSemaphore> render_complete;
             VkHandle<VkFence> fence;
         };
 
@@ -97,6 +96,9 @@ class Swapchain : NonMovable {
 
         core::Vector<FrameSyncObjects> _sync_objects;
         core::Vector<NotOwner<VkFence>> _image_fences;
+
+        // Indexed by swapchain image, not by frame: presentation only releases the semaphore once the image is re-acquired
+        core::Vector<VkHandle<VkSemaphore>> _render_complete;
 
         VkHandle<VkSurfaceKHR> _surface;
         VkHandle<VkSwapchainKHR> _swapchain;
