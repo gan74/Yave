@@ -155,14 +155,14 @@ TimelineFence CmdQueue::submit(CmdBufferData* data) {
     return submit_internal(data, {}, {}, {});
 }
 
-VkResult CmdQueue::present(CmdBufferRecorder&& recorder, const FrameToken& token, const Swapchain::FrameSyncObjects& swaphain_sync) {
+VkResult CmdQueue::present(CmdBufferRecorder&& recorder, const FrameToken& token, const Swapchain::FrameSyncObjects& swaphain_sync, VkSemaphore render_complete) {
     y_profile();
 
 #ifdef YAVE_GPU_PROFILING
     TracyVkCollect(_profiling_ctx, recorder.vk_cmd_buffer());
 #endif
 
-    submit_internal(std::exchange(recorder._data, nullptr), swaphain_sync.image_available, swaphain_sync.render_complete, swaphain_sync.fence);
+    submit_internal(std::exchange(recorder._data, nullptr), swaphain_sync.image_available, render_complete, swaphain_sync.fence);
 
     return _queue.locked([&](auto&& queue) {
         y_profile_zone("present");
@@ -172,7 +172,7 @@ VkResult CmdQueue::present(CmdBufferRecorder&& recorder, const FrameToken& token
             present_info.pSwapchains = &token.swapchain;
             present_info.pImageIndices = &token.image_index;
             present_info.waitSemaphoreCount = 1;
-            present_info.pWaitSemaphores = &swaphain_sync.render_complete.get();
+            present_info.pWaitSemaphores = &render_complete;
         }
 
         return vkQueuePresentKHR(queue, &present_info);
